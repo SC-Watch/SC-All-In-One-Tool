@@ -94,11 +94,17 @@ jobs:
           sha256sum * > sha256sums.txt
           cat sha256sums.txt
 
-      - name: Create a draft release
-        # A draft: check the files, then press Publish. The app's updater
-        # only offers published releases.
+      - name: Create the release, or fill one made on the Releases page
+        # Pushing a tag makes a draft: check the files, then press Publish.
+        # A release made on GitHub's Releases page (which creates the tag)
+        # gets the files attached instead. The app's updater only offers
+        # published releases, and only once their files are attached.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
-            --title "SC All-In-One $GITHUB_REF_NAME" release/*
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber release/*
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
+              --title "SC All-In-One $GITHUB_REF_NAME" release/*
+          fi

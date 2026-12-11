@@ -138,10 +138,15 @@ The code is in three parts: `sc-core` (everything the tool does, with no user in
 ## Releasing
 
 1. Set the new version in `Cargo.toml` (`[workspace.package] version`) and merge to `main`.
-2. Tag it: `git tag v0.2.0 && git push origin v0.2.0`. The release workflow builds both systems and
-   makes a **draft** release with the packages and `sha256sums.txt`.
-3. Check the draft on GitHub and press **Publish**. Only published releases are offered by the app's
-   updater.
+2. Make the tag, either way:
+   - On GitHub's **Releases** page: **Draft a new release**, type the tag (`v0.2.0`, matching the
+     version) and choose **Create new tag on publish** with `main` as the target, then **Publish**.
+   - Or from a clone: `git tag v0.2.0 origin/main && git push origin v0.2.0`, which makes a draft.
+
+   The release workflow then builds both systems (about 15 minutes) and attaches the packages and
+   `sha256sums.txt` to the release.
+3. If it is a draft, check the files and press **Publish**. The app's updater only offers published
+   releases that have their files attached.
 
 ## Licence
 
