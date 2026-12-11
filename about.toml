@@ -16,6 +16,8 @@ accepted = [
     "OFL-1.1",
     "Ubuntu-font-1.0",
     "CC0-1.0",
+    # Mozilla's trusted certificate list (webpki-roots), used by the updater.
+    "CDLA-Permissive-2.0",
     "Unlicense",
     "GPL-3.0-or-later",
 ]

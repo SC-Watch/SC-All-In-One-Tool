@@ -15,9 +15,14 @@ pub mod fsutil;
 pub mod game;
 pub mod install;
 pub mod joysticks;
+pub mod keyemu;
+pub mod keymap;
+pub mod keys;
 pub mod launch;
+pub mod mapper;
 pub mod ops;
 pub mod profiles;
+pub mod update;
 
 /// Local time as shown to people and stored in files.
 pub fn now_string() -> String {

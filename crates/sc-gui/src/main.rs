@@ -4,8 +4,11 @@
 //! SC All-In-One: save and restore Star Citizen settings profiles, keep
 //! joystick bindings on the right devices, and start companion apps.
 
+mod keys_page;
 mod pages;
+mod picker;
 mod theme;
+mod update_ui;
 
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, RichText, Stroke};
 use sc_core::data::{Config, DataDir};
@@ -24,6 +27,7 @@ use theme::*;
 pub enum Page {
     Joysticks,
     Profiles,
+    Keys,
     Launch,
     Settings,
 }
@@ -58,6 +62,12 @@ pub struct App {
     pub add_path: String,
     config_dirty: Option<Instant>,
 
+    pub keys: keys_page::KeysState,
+    pub updater: update_ui::Updater,
+    /// A file or folder dialog that is open.
+    picker: Option<picker::Pending>,
+    ctx: egui::Context,
+
     game_running: Arc<AtomicBool>,
     message: Option<(String, Tone, Instant)>,
 }
@@ -91,6 +101,7 @@ impl App {
             });
         }
 
+        let (keys, keys_error) = keys_page::KeysState::load(&data);
         let mut app = App {
             data,
             config,
@@ -109,13 +120,24 @@ impl App {
             confirm_replace: None,
             add_path: String::new(),
             config_dirty: None,
+            keys,
+            updater: update_ui::Updater::default(),
+            picker: None,
+            ctx: cc.egui_ctx.clone(),
             game_running,
             message: None,
         };
         app.rescan();
         app.reload_profiles();
-        if let Some(e) = startup_error.or(config_error) {
+        if let Some(e) = startup_error.or(config_error).or(keys_error) {
             app.say(e, Tone::Bad);
+        }
+        if app.config.key_mapping_autostart && sc_core::keyemu::SUPPORTED {
+            app.start_keys();
+        }
+        update_ui::clean_up_in_background();
+        if !app.config.skip_update_check {
+            app.updater.check(&cc.egui_ctx);
         }
         app
     }
@@ -186,6 +208,8 @@ impl App {
     }
 
     fn housekeeping(&mut self, ctx: &egui::Context) {
+        self.keys_housekeeping(ctx);
+        self.poll_picker();
         if let Some(t) = self.config_dirty {
             if t.elapsed() > Duration::from_millis(800) {
                 self.save_config();
@@ -204,6 +228,34 @@ impl App {
             }
         }
         ctx.request_repaint_after(Duration::from_secs(2));
+    }
+
+    /// Open a file or folder dialog without stopping the window. Only one
+    /// at a time; the result arrives in `picked`.
+    pub fn pick(&mut self, purpose: picker::Purpose, title: &str, kind: picker::Kind) {
+        if self.picker.is_none() {
+            self.picker = Some(picker::open(&self.ctx, purpose, title, kind));
+        }
+    }
+
+    fn poll_picker(&mut self) {
+        let Some(result) = self.picker.as_ref().and_then(|p| p.poll()) else { return };
+        let purpose = self.picker.take().expect("checked").purpose;
+        let Some(path) = result else { return };
+        match purpose {
+            picker::Purpose::ImportJoyToKey => self.import_joytokey_file(&path),
+            picker::Purpose::AddProgram => {
+                self.config.launch.push(sc_core::launch::LaunchItem::new(&path.to_string_lossy()));
+                self.save_config();
+            }
+            picker::Purpose::BrowseProgram(i) => {
+                if let Some(item) = self.config.launch.get_mut(i) {
+                    item.target = path.to_string_lossy().into_owned();
+                    self.save_config();
+                }
+            }
+            picker::Purpose::AddInstall => self.add_install(path),
+        }
     }
 
     pub fn moved_count(&self) -> usize {
@@ -239,15 +291,18 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(Margin::same(28))).show(
             ui,
             |ui| {
+                self.update_banner(ui);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.page {
                     Page::Joysticks => self.joysticks_page(ui),
                     Page::Profiles => self.profiles_page(ui),
                     Page::Launch => self.launch_page(ui),
+                    Page::Keys => self.keys_page(ui),
                     Page::Settings => self.settings_page(ui),
                 });
             },
         );
         self.dialogs(&ctx);
+        self.keys_dialogs(&ctx);
     }
 }
 
@@ -320,9 +375,11 @@ impl App {
                 ui.add_space(6.0);
                 let moved = self.moved_count();
                 let badge = (moved > 0).then(|| (moved.to_string(), AMBER));
+                let keys_badge = self.keys.is_on().then(|| ("ON".to_string(), GREEN));
                 let items = [
                     (Page::Joysticks, "🎮", "Joysticks", badge),
                     (Page::Profiles, "🗁", "Profiles", None),
+                    (Page::Keys, "⌨", "Key mapping", keys_badge),
                     (Page::Launch, "🚀", "Launch with", None),
                     (Page::Settings, "⚙", "Settings", None),
                 ];
@@ -365,7 +422,10 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(text).color(Color32::WHITE));
+                    ui.scope(|ui| {
+                        ui.set_max_width(ui.available_width() - 40.0);
+                        ui.add(egui::Label::new(RichText::new(text).color(Color32::WHITE)).wrap());
+                    });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("✕").clicked() {
                             self.message = None;

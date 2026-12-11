@@ -78,6 +78,14 @@ pub struct Config {
     pub selected_channel: Option<String>,
     /// Programs to start with "Launch all".
     pub launch: Vec<LaunchItem>,
+    /// The key mapping in use.
+    pub key_mapping: Option<String>,
+    /// Start key mapping when the app opens.
+    pub key_mapping_autostart: bool,
+    /// Do not ask GitHub for new versions when the app starts.
+    pub skip_update_check: bool,
+    /// A version whose update banner was closed; it is not offered again.
+    pub update_dismissed: Option<String>,
 }
 
 impl Config {

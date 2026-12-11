@@ -15,4 +15,4 @@ path = "src/main.rs"
 anyhow = "1.0.104"
 eframe = "0.37.0"
 rfd = "0.18.0"
-sc-core = { version = "0.1.0", path = "../sc-core" }
+sc-core = { path = "../sc-core" }

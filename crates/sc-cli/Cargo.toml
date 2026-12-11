@@ -14,4 +14,4 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.8", features = ["derive"] }
-sc-core = { version = "0.1.0", path = "../sc-core" }
+sc-core = { path = "../sc-core" }
