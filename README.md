@@ -88,6 +88,16 @@ as scan codes. On Linux the keys and mouse movement go through a virtual keyboar
 permission to use `/dev/uinput`. If the app says it does not have it, it shows a one-line command to fix
 that; run it in a terminal and restart the computer.
 
+## Updates
+
+When the app starts it asks GitHub whether there is a newer release (switch this off under **Settings →
+Updates**). If there is, a banner offers **Update now**: the app downloads the new version, checks it against
+the release's checksums, and replaces its program files in place. Your `data` folder (settings, profiles,
+key mappings, backups) and `portable.txt` are never touched, and if anything goes wrong part-way the old
+files are put back. Then **Restart now**. Closing the banner skips that version until the next one.
+
+From a terminal: `sc-aio-cli update`, or `sc-aio-cli update --check` to only look.
+
 ## Command line
 
 `sc-aio-cli` does the same from a terminal or a desktop shortcut:
@@ -104,6 +114,7 @@ sc-aio-cli keys import Gunfighter.cfg    import a JoyToKey profile
 sc-aio-cli keys list
 sc-aio-cli keys watch                    show button and hat presses as the tool reads them
 sc-aio-cli keys run ["name"]             run a key mapping until Ctrl+C
+sc-aio-cli update [--check]              update to the newest release, keeping your data
 ```
 
 Add `--channel PTU` to work on another game version, `--install <folder>` if the game is not found, and
@@ -123,6 +134,14 @@ system packages are needed to build. `cargo test` runs the tests, which use real
 
 The code is in three parts: `sc-core` (everything the tool does, with no user interface), `sc-cli` and
 `sc-gui` (the app, built with [egui](https://github.com/emilk/egui)).
+
+## Releasing
+
+1. Set the new version in `Cargo.toml` (`[workspace.package] version`) and merge to `main`.
+2. Tag it: `git tag v0.2.0 && git push origin v0.2.0`. The release workflow builds both systems and
+   makes a **draft** release with the packages and `sha256sums.txt`.
+3. Check the draft on GitHub and press **Publish**. Only published releases are offered by the app's
+   updater.
 
 ## Licence
 

@@ -84,9 +84,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir builds
 
+      - name: Checksums
+        # The built-in updater checks each download against this file, and
+        # will not install a release without it.
+        run: |
+          mkdir release
+          cp builds/*/* release/
+          cd release
+          sha256sum * > sha256sums.txt
+          cat sha256sums.txt
+
       - name: Create a draft release
+        # A draft: check the files, then press Publish. The app's updater
+        # only offers published releases.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes \
-            --title "SC All-In-One $GITHUB_REF_NAME" builds/*/*
+            --title "SC All-In-One $GITHUB_REF_NAME" release/*

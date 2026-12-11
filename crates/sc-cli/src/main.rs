@@ -54,6 +54,12 @@ enum Command {
     /// Key mapping: stick buttons that hold keys or move the mouse.
     #[command(subcommand)]
     Keys(KeysCommand),
+    /// Update this tool to the newest release, keeping your data.
+    Update {
+        /// Only say whether there is a newer version.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -155,6 +161,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Profile(cmd) => profile(&data, cmd, channel),
         Command::Keys(cmd) => keys(&data, &config, cmd),
+        Command::Update { check } => self_update(check),
         Command::Launch => {
             let enabled = config.launch.iter().filter(|i| i.enabled).count();
             if enabled == 0 {
@@ -169,6 +176,35 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn self_update(check_only: bool) -> Result<()> {
+    use sc_core::update;
+    let current = update::current_version();
+    let Some(release) = update::check()? else {
+        println!("You have the newest version ({current}).");
+        return Ok(());
+    };
+    println!("Version {} is available (you have {current}): {}", release.version, release.page_url);
+    if check_only {
+        return Ok(());
+    }
+    if let Ok(dir) = update::install_dir() {
+        update::clean_up(&dir);
+    }
+    let mut shown = 0;
+    let dir = update::install(&release, |done, total| {
+        if let Some(total) = total {
+            let pct = (done * 100 / total.max(1)) as usize;
+            if pct >= shown + 10 {
+                shown = pct - pct % 10;
+                eprint!("{shown}% ");
+            }
+        }
+    })?;
+    eprintln!();
+    println!("Updated {} to version {}. Restart the app if it is open.", dir.display(), release.version);
+    Ok(())
 }
 
 fn keys(data: &DataDir, config: &Config, cmd: KeysCommand) -> Result<()> {

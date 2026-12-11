@@ -609,6 +609,9 @@ impl App {
         });
 
         ui.add_space(16.0);
+        self.updates_card(ui);
+
+        ui.add_space(16.0);
         card(ui, |ui| {
             section_title(ui, "About");
             ui.label(format!("SC All-In-One {}", env!("CARGO_PKG_VERSION")));

@@ -8,6 +8,7 @@ mod keys_page;
 mod pages;
 mod picker;
 mod theme;
+mod update_ui;
 
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, RichText, Stroke};
 use sc_core::data::{Config, DataDir};
@@ -62,6 +63,7 @@ pub struct App {
     config_dirty: Option<Instant>,
 
     pub keys: keys_page::KeysState,
+    pub updater: update_ui::Updater,
     /// A file or folder dialog that is open.
     picker: Option<picker::Pending>,
     ctx: egui::Context,
@@ -119,6 +121,7 @@ impl App {
             add_path: String::new(),
             config_dirty: None,
             keys,
+            updater: update_ui::Updater::default(),
             picker: None,
             ctx: cc.egui_ctx.clone(),
             game_running,
@@ -131,6 +134,10 @@ impl App {
         }
         if app.config.key_mapping_autostart && sc_core::keyemu::SUPPORTED {
             app.start_keys();
+        }
+        update_ui::clean_up_in_background();
+        if !app.config.skip_update_check {
+            app.updater.check(&cc.egui_ctx);
         }
         app
     }
@@ -284,6 +291,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(Margin::same(28))).show(
             ui,
             |ui| {
+                self.update_banner(ui);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.page {
                     Page::Joysticks => self.joysticks_page(ui),
                     Page::Profiles => self.profiles_page(ui),
