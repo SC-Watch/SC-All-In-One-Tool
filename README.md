@@ -138,15 +138,16 @@ The code is in three parts: `sc-core` (everything the tool does, with no user in
 ## Releasing
 
 1. Set the new version in `Cargo.toml` (`[workspace.package] version`) and merge to `main`.
-2. Make the tag, either way:
-   - On GitHub's **Releases** page: **Draft a new release**, type the tag (`v0.2.0`, matching the
-     version) and choose **Create new tag on publish** with `main` as the target, then **Publish**.
-   - Or from a clone: `git tag v0.2.0 origin/main && git push origin v0.2.0`, which makes a draft.
+   Release notes go in `.github/release-notes/v<version>.md`; without one they are generated from the
+   merged pull requests.
+2. On GitHub: **Actions → release → Run workflow**, on `main`, with **Make a draft release** ticked.
+   It builds both systems (about 15 minutes) and makes a draft release of that version with the
+   packages and `sha256sums.txt` attached.
+3. Check the draft on the **Releases** page and press **Publish**. Publishing creates the tag. The app's
+   updater only offers published releases.
 
-   The release workflow then builds both systems (about 15 minutes) and attaches the packages and
-   `sha256sums.txt` to the release.
-3. If it is a draft, check the files and press **Publish**. The app's updater only offers published
-   releases that have their files attached.
+Pushing a tag (`git tag v0.2.0 origin/main && git push origin v0.2.0`), or making the release on the
+Releases page yourself, works too: the workflow builds and attaches the files to it.
 
 ## Licence
 
