@@ -1,6 +1,6 @@
 # SC All-In-One
 
-A small, free tool for Star Citizen pilots, for Windows and Linux. It does four things:
+A small, free tool for Star Citizen pilots, for Windows and Linux. It does five things:
 
 - **Joysticks.** Star Citizen numbers your sticks, throttles and pedals (js1, js2, …) in the order Windows
   lists them, and that order can change after switching USB ports or replugging a device. Your bindings stay
@@ -15,6 +15,8 @@ A small, free tool for Star Citizen pilots, for Windows and Linux. It does four 
   fewer. Mostly used to hold a modifier such as Right Ctrl from a stick button, for bindings like
   `js3_rctrl+button21`. Import your JoyToKey profiles to start from your existing setup.
 - **Launch with.** Start TrackIR, JoyToKey, OBS, the RSI Launcher or anything else together, with one click.
+- **Modules.** Install, update and run the other SC-Watch tools from the same window: **SC Watch** and the
+  **Mining overlay**. Each gets its own page and lives in its own folder inside this one, with its own data.
 
 It works with any device the game sees: VKB, Virpil, Thrustmaster, Winwing, Logitech and the rest.
 
@@ -88,6 +90,31 @@ as scan codes. On Linux the keys and mouse movement go through a virtual keyboar
 permission to use `/dev/uinput`. If the app says it does not have it, it shows a one-line command to fix
 that; run it in a terminal and restart the computer.
 
+## Modules
+
+SC All-In-One can install and run the other SC-Watch tools for you:
+
+- **SC Watch** ([sc-watch-tool](https://github.com/SC-Watch/sc-watch-tool)): reads player handles off the
+  flight HUD after a ping, looks them up and shows them in a page in your browser.
+- **Mining overlay** ([sc-watch-mining-overlay](https://github.com/SC-Watch/sc-watch-mining-overlay)):
+  IRIS's mining overlay on its own.
+
+Turn one on under **Settings → Modules** and it gets its own page in the sidebar. There you install it from
+its own GitHub releases (each download is checked against GitHub's sha256 of it), update it, start and stop
+it, and read what it prints. Each module lives in its own folder next to the program, `modules/sc-watch` or
+`modules/mining-overlay`, with its own `data` folder, so the whole tool stays one folder. Updating or
+removing a module never touches its data. Used SC Watch on its own before? **Copy in from another copy…** on
+its page brings that copy's data over.
+
+Started from here, a module runs without a window of its own and stops when SC All-In-One closes (SC Watch
+finishes its session first, as on Ctrl+C; on Windows that needs SC Watch 0.4.1 or newer). Tick
+**Start it when SC All-In-One opens** to have it running whenever the app is. An update stops a running
+module, swaps its files and starts it again.
+
+SC Watch has the same mining overlay built in (turn on **Mining overlay** in SC Watch's own settings), so
+while SC Watch runs, started from here or anywhere else, the Mining overlay module is closed and cannot be
+started.
+
 ## Updates
 
 When the app starts it asks GitHub whether there is a newer release (switch this off under **Settings →
@@ -115,6 +142,9 @@ sc-aio-cli keys list
 sc-aio-cli keys watch                    show button and hat presses as the tool reads them
 sc-aio-cli keys run ["name"]             run a key mapping until Ctrl+C
 sc-aio-cli update [--check]              update to the newest release, keeping your data
+sc-aio-cli module list [--check]         the modules and what is installed
+sc-aio-cli module install sc-watch       install a module, or update it, keeping its data
+sc-aio-cli module remove mining-overlay  remove a module's programs; its data is kept
 ```
 
 Add `--channel PTU` to work on another game version, `--install <folder>` if the game is not found, and

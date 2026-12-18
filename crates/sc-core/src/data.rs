@@ -60,7 +60,7 @@ impl DataDir {
 
 /// The folder the user sees the program in. For an AppImage that is the
 /// folder holding the `.AppImage` file, not its read-only mount.
-fn program_dir() -> Option<PathBuf> {
+pub(crate) fn program_dir() -> Option<PathBuf> {
     if let Some(appimage) = std::env::var_os("APPIMAGE") {
         return Path::new(&appimage).parent().map(Path::to_path_buf);
     }
@@ -86,6 +86,10 @@ pub struct Config {
     pub skip_update_check: bool,
     /// A version whose update banner was closed; it is not offered again.
     pub update_dismissed: Option<String>,
+    /// Modules turned on in Settings, by key: each has its own page.
+    pub modules: Vec<String>,
+    /// Modules started when the app opens, by key.
+    pub modules_autostart: Vec<String>,
 }
 
 impl Config {

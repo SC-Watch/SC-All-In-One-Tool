@@ -35,7 +35,7 @@ fn status_pill(ui: &mut Ui, status: Status) {
     }
 }
 
-fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
+pub(crate) fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.heading(title);
     ui.label(weak(subtitle));
     ui.add_space(14.0);
@@ -609,6 +609,9 @@ impl App {
         });
 
         ui.add_space(16.0);
+        self.modules_card(ui);
+
+        ui.add_space(16.0);
         self.updates_card(ui);
 
         ui.add_space(16.0);
@@ -816,7 +819,7 @@ impl App {
 
 /// A path on one line, shortened with "…" if it does not fit; the full path
 /// shows on hover.
-fn path_label(ui: &mut Ui, path: &std::path::Path) {
+pub(crate) fn path_label(ui: &mut Ui, path: &std::path::Path) {
     let text = path.display().to_string();
     ui.add(egui::Label::new(RichText::new(&text).monospace()).truncate()).on_hover_text(text);
 }

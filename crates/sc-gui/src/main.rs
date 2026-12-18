@@ -5,6 +5,7 @@
 //! joystick bindings on the right devices, and start companion apps.
 
 mod keys_page;
+mod modules_ui;
 mod pages;
 mod picker;
 mod theme;
@@ -14,6 +15,7 @@ use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, RichText, Stroke
 use sc_core::data::{Config, DataDir};
 use sc_core::install::{self, Channel};
 use sc_core::joysticks::Status;
+use sc_core::modules::ModuleId;
 use sc_core::ops::{self, JoystickState};
 use sc_core::profiles::{self, Profile};
 use std::collections::BTreeMap;
@@ -23,12 +25,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use theme::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     Joysticks,
     Profiles,
     Keys,
     Launch,
+    /// A module's own page.
+    Module(ModuleId),
     Settings,
 }
 
@@ -64,6 +68,7 @@ pub struct App {
 
     pub keys: keys_page::KeysState,
     pub updater: update_ui::Updater,
+    pub mods: modules_ui::ModulesState,
     /// A file or folder dialog that is open.
     picker: Option<picker::Pending>,
     ctx: egui::Context,
@@ -102,6 +107,7 @@ impl App {
         }
 
         let (keys, keys_error) = keys_page::KeysState::load(&data);
+        let mods = modules_ui::ModulesState::new(&cc.egui_ctx, &config);
         let mut app = App {
             data,
             config,
@@ -122,6 +128,7 @@ impl App {
             config_dirty: None,
             keys,
             updater: update_ui::Updater::default(),
+            mods,
             picker: None,
             ctx: cc.egui_ctx.clone(),
             game_running,
@@ -209,6 +216,7 @@ impl App {
 
     fn housekeeping(&mut self, ctx: &egui::Context) {
         self.keys_housekeeping(ctx);
+        self.modules_housekeeping(ctx);
         self.poll_picker();
         if let Some(t) = self.config_dirty {
             if t.elapsed() > Duration::from_millis(800) {
@@ -255,6 +263,7 @@ impl App {
                 }
             }
             picker::Purpose::AddInstall => self.add_install(path),
+            picker::Purpose::ImportModuleData(id) => self.import_module_data(id, &path),
         }
     }
 
@@ -292,17 +301,27 @@ impl eframe::App for App {
             ui,
             |ui| {
                 self.update_banner(ui);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.page {
-                    Page::Joysticks => self.joysticks_page(ui),
-                    Page::Profiles => self.profiles_page(ui),
-                    Page::Launch => self.launch_page(ui),
-                    Page::Keys => self.keys_page(ui),
-                    Page::Settings => self.settings_page(ui),
+                // Each page keeps its own place.
+                egui::ScrollArea::vertical().id_salt(self.page).auto_shrink([false, false]).show(ui, |ui| {
+                    match self.page {
+                        Page::Joysticks => self.joysticks_page(ui),
+                        Page::Profiles => self.profiles_page(ui),
+                        Page::Launch => self.launch_page(ui),
+                        Page::Keys => self.keys_page(ui),
+                        Page::Module(id) => self.module_page(ui, id),
+                        Page::Settings => self.settings_page(ui),
+                    }
                 });
             },
         );
         self.dialogs(&ctx);
         self.keys_dialogs(&ctx);
+        self.modules_dialogs(&ctx);
+    }
+
+    fn on_exit(&mut self) {
+        // Modules started from here close with the app.
+        self.stop_modules();
     }
 }
 
@@ -376,13 +395,14 @@ impl App {
                 let moved = self.moved_count();
                 let badge = (moved > 0).then(|| (moved.to_string(), AMBER));
                 let keys_badge = self.keys.is_on().then(|| ("ON".to_string(), GREEN));
-                let items = [
+                let mut items = vec![
                     (Page::Joysticks, "🎮", "Joysticks", badge),
                     (Page::Profiles, "🗁", "Profiles", None),
                     (Page::Keys, "⌨", "Key mapping", keys_badge),
                     (Page::Launch, "🚀", "Launch with", None),
-                    (Page::Settings, "⚙", "Settings", None),
                 ];
+                items.extend(self.module_nav_items());
+                items.push((Page::Settings, "⚙", "Settings", None));
                 for (page, icon, label, badge) in items {
                     if nav_item(ui, self.page == page, icon, label, badge) {
                         self.page = page;
