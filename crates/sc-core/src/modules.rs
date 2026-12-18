@@ -12,7 +12,10 @@
 //!
 //! Started from here, a module runs without a terminal or console window of
 //! its own; what it prints goes to `sc-aio-output.log` in its folder, which
-//! the app shows.
+//! the app shows. To stop, SC Watch gets Ctrl+C on Linux and, on Windows,
+//! where there is no console to send it to, its stop file (`sc-aio-stop`,
+//! named to it in `SCW_STOP_FILE`); the overlay is ended. Either way it is
+//! ended outright if it has not stopped within a few seconds.
 //!
 //! SC Watch has its own mining overlay, so the separate Mining overlay is
 //! redundant while SC Watch runs: [`Supervisor::tick`] closes it, and it
@@ -34,6 +37,9 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, Signal,
 pub const MANIFEST: &str = "sc-aio-module.toml";
 /// What a module started from here printed, in its folder.
 pub const OUTPUT_LOG: &str = "sc-aio-output.log";
+/// Made in its folder to ask a module started from here to stop, for one
+/// that watches for it ([`Spec::stop_file_env`]).
+pub const STOP_FILE: &str = "sc-aio-stop";
 const STAGING: &str = ".sc-aio-update";
 /// Names another folder for the modules, for testing.
 const DIR_OVERRIDE: &str = "SC_AIO_MODULES";
@@ -75,6 +81,11 @@ pub struct Spec {
     /// Whether it finishes its work on Ctrl+C (SC Watch closes its session
     /// cleanly). One that does not is simply ended.
     pub handles_ctrl_c: bool,
+    /// Set to the path of [`STOP_FILE`] when it is started from here, for a
+    /// module that stops cleanly, as on Ctrl+C, once that file appears. The
+    /// way to ask it to stop on Windows, where a program without a console
+    /// cannot be sent Ctrl+C.
+    pub stop_file_env: Option<&'static str>,
 }
 
 const SC_WATCH: Spec = Spec {
@@ -91,6 +102,8 @@ const SC_WATCH: Spec = Spec {
     data_markers: &["sc-watch.db", "settings.json"],
     user_data_folder: Some("sc-watch"),
     handles_ctrl_c: true,
+    // From sc-watch 0.4.1; an older one is ended after STOP_GRACE.
+    stop_file_env: Some("SCW_STOP_FILE"),
 };
 
 const MINING_OVERLAY: Spec = Spec {
@@ -107,6 +120,7 @@ const MINING_OVERLAY: Spec = Spec {
     data_markers: &["settings.txt"],
     user_data_folder: None,
     handles_ctrl_c: false,
+    stop_file_env: None,
 };
 
 impl ModuleId {
@@ -209,6 +223,11 @@ impl Modules {
     }
     pub fn output_log(&self, id: ModuleId) -> PathBuf {
         self.dir(id).join(OUTPUT_LOG)
+    }
+    /// Its [`STOP_FILE`], as a full path: the module runs in its own folder.
+    pub fn stop_file(&self, id: ModuleId) -> PathBuf {
+        let file = self.dir(id).join(STOP_FILE);
+        std::path::absolute(&file).unwrap_or(file)
     }
     fn manifest(&self, id: ModuleId) -> PathBuf {
         self.dir(id).join(MANIFEST)
@@ -634,6 +653,8 @@ impl Supervisor {
             self.children.remove(&id);
             self.scan.procs.retain(|p| p.pid != pid);
             self.ended.insert(id, describe_exit(status));
+            // Not picked up by one that does not watch for it.
+            let _ = std::fs::remove_file(self.modules.stop_file(id));
         }
     }
 
@@ -711,6 +732,12 @@ impl Supervisor {
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
+        if let Some(var) = spec.stop_file_env {
+            // One left from before is not a request to stop this start.
+            let file = self.modules.stop_file(id);
+            let _ = std::fs::remove_file(&file);
+            cmd.env(var, file);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -724,15 +751,31 @@ impl Supervisor {
     }
 
     /// Ask the module to stop, wherever it was started from. It gets a few
-    /// seconds to finish by itself (Ctrl+C, on Linux) before it is ended
+    /// seconds to finish by itself (see [`first_stop`]) before it is ended
     /// outright; [`Supervisor::tick`] sees to that.
     pub fn stop(&mut self, id: ModuleId) {
         for pid in self.pids_of(id) {
-            if let std::collections::hash_map::Entry::Vacant(e) = self.stopping.entry(pid) {
-                signal(pid, first_stop(id));
-                e.insert((Instant::now(), false));
+            self.ask_to_stop(id, pid);
+        }
+    }
+
+    /// Ask one of a module's programs to stop, once.
+    fn ask_to_stop(&mut self, id: ModuleId, pid: u32) {
+        if self.stopping.contains_key(&pid) {
+            return;
+        }
+        let here = self.children.get(&id).is_some_and(|c| c.id() == pid);
+        match first_stop(id, here, cfg!(windows)) {
+            Stop::File => {
+                if std::fs::write(self.modules.stop_file(id), b"").is_err() {
+                    signal(pid, Signal::Kill);
+                }
+            }
+            Stop::Signal(sig) => {
+                signal(pid, sig);
             }
         }
+        self.stopping.insert(pid, (Instant::now(), false));
     }
 
     /// Run often (the app does every second or two): notes who ended, ends
@@ -775,34 +818,44 @@ impl Supervisor {
     pub fn stop_all_here(&mut self, wait: Duration) {
         let pids: Vec<(ModuleId, u32)> = self.children.iter().map(|(id, c)| (*id, c.id())).collect();
         for (id, pid) in pids {
-            if let std::collections::hash_map::Entry::Vacant(e) = self.stopping.entry(pid) {
-                signal(pid, first_stop(id));
-                e.insert((Instant::now(), false));
-            }
+            self.ask_to_stop(id, pid);
         }
         let deadline = Instant::now() + wait;
         while !self.children.is_empty() && Instant::now() < deadline {
             self.reap();
             std::thread::sleep(Duration::from_millis(50));
         }
-        for (_, mut child) in self.children.drain() {
+        for (id, mut child) in self.children.drain() {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = std::fs::remove_file(self.modules.stop_file(id));
         }
     }
 }
 
-/// How a module is first asked to stop. On Linux: Ctrl+C for one that
-/// finishes its work on it, else the usual request to end (which, unlike
-/// Ctrl+C, a program started in the background does not ignore). Windows has
-/// no Ctrl+C for another program's console, and these run without one, so
-/// they are ended there; both keep their data safe when ended (SQLite's
-/// journal, files written whole).
-fn first_stop(id: ModuleId) -> Signal {
-    match (cfg!(unix), id.spec().handles_ctrl_c) {
-        (true, true) => Signal::Interrupt,
-        (true, false) => Signal::Term,
-        (false, _) => Signal::Kill,
+/// How a module is first asked to stop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stop {
+    /// Make its [`STOP_FILE`].
+    File,
+    Signal(Signal),
+}
+
+/// How a module is first asked to stop: `here` when this program is one
+/// started from here. On Linux: Ctrl+C for one that finishes its work on it,
+/// else the usual request to end (which, unlike Ctrl+C, a program started in
+/// the background does not ignore). Windows has no Ctrl+C for another
+/// program's console, and these run without one: one started from here that
+/// watches for its stop file is asked with that, others are ended. Both
+/// keep their data safe when ended (SQLite's journal, files written whole).
+fn first_stop(id: ModuleId, here: bool, windows: bool) -> Stop {
+    let spec = id.spec();
+    if windows {
+        if here && spec.stop_file_env.is_some() { Stop::File } else { Stop::Signal(Signal::Kill) }
+    } else if spec.handles_ctrl_c {
+        Stop::Signal(Signal::Interrupt)
+    } else {
+        Stop::Signal(Signal::Term)
     }
 }
 
@@ -826,6 +879,23 @@ fn describe_exit(status: ExitStatus) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn how_modules_are_asked_to_stop() {
+        use ModuleId::*;
+        // Linux: Ctrl+C to SC Watch however it was started, the end request
+        // to the overlay.
+        for here in [true, false] {
+            assert_eq!(first_stop(ScWatch, here, false), Stop::Signal(Signal::Interrupt));
+            assert_eq!(first_stop(MiningOverlay, here, false), Stop::Signal(Signal::Term));
+        }
+        // Windows: the stop file to an SC Watch started from here, which
+        // was told where it is; any other is ended.
+        assert_eq!(first_stop(ScWatch, true, true), Stop::File);
+        assert_eq!(first_stop(ScWatch, false, true), Stop::Signal(Signal::Kill));
+        assert_eq!(first_stop(MiningOverlay, true, true), Stop::Signal(Signal::Kill));
+        assert_eq!(first_stop(MiningOverlay, false, true), Stop::Signal(Signal::Kill));
+    }
 
     #[test]
     fn keys_and_names() {

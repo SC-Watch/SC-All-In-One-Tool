@@ -106,7 +106,8 @@ it, and read what it prints. Each module lives in its own folder next to the pro
 removing a module never touches its data. Used SC Watch on its own before? **Copy in from another copy…** on
 its page brings that copy's data over.
 
-Started from here, a module runs without a window of its own and stops when SC All-In-One closes. Tick
+Started from here, a module runs without a window of its own and stops when SC All-In-One closes (SC Watch
+finishes its session first, as on Ctrl+C; on Windows that needs SC Watch 0.4.1 or newer). Tick
 **Start it when SC All-In-One opens** to have it running whenever the app is. An update stops a running
 module, swaps its files and starts it again.
 
