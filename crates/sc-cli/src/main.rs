@@ -60,6 +60,31 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Modules: SC Watch and the Mining overlay, each in its own folder under
+    /// `modules` beside this program.
+    #[command(subcommand)]
+    Module(ModuleCommand),
+}
+
+#[derive(Subcommand)]
+enum ModuleCommand {
+    /// List the modules and what is installed.
+    List {
+        /// Also ask GitHub for each one's newest release.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Install a module, or update it to its newest release. Its data is
+    /// kept. It must not be running.
+    Install {
+        /// sc-watch or mining-overlay.
+        name: String,
+    },
+    /// Remove a module's programs. Its data folder is kept.
+    Remove {
+        /// sc-watch or mining-overlay.
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -162,6 +187,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Profile(cmd) => profile(&data, cmd, channel),
         Command::Keys(cmd) => keys(&data, &config, cmd),
         Command::Update { check } => self_update(check),
+        Command::Module(cmd) => module(cmd),
         Command::Launch => {
             let enabled = config.launch.iter().filter(|i| i.enabled).count();
             if enabled == 0 {
@@ -173,6 +199,82 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!("  {name}: {err}");
             }
             println!("Started {} of {enabled}.", enabled - failed.len());
+            Ok(())
+        }
+    }
+}
+
+fn module_id(name: &str) -> Result<sc_core::modules::ModuleId> {
+    use sc_core::modules::ModuleId;
+    ModuleId::from_key(name).with_context(|| {
+        let keys: Vec<&str> = ModuleId::ALL.iter().map(|m| m.key()).collect();
+        format!("no module called \"{name}\"; there are {}", keys.join(" and "))
+    })
+}
+
+fn module(cmd: ModuleCommand) -> Result<()> {
+    use sc_core::modules::{self, ModuleId, Modules, Scan};
+    let mods = Modules::locate()?;
+    match cmd {
+        ModuleCommand::List { check } => {
+            println!("Modules folder: {}", mods.root.display());
+            let scan = Scan::now();
+            for id in ModuleId::ALL {
+                let mut line = match mods.installed(id) {
+                    Some(i) => format!("{} installed", i.label()),
+                    None => "not installed".to_string(),
+                };
+                if scan.running(id) {
+                    line.push_str(", running");
+                }
+                if check {
+                    match modules::latest(id) {
+                        Ok(Some(r)) => line.push_str(&format!("; newest {}", r.tag)),
+                        Ok(None) => line.push_str("; no published release yet"),
+                        Err(e) => line.push_str(&format!("; could not check: {e:#}")),
+                    }
+                }
+                println!("  {:<16}{:<16}{line}", id.key(), id.name());
+            }
+            Ok(())
+        }
+        ModuleCommand::Install { name } => {
+            let id = module_id(&name)?;
+            let release = modules::latest(id)?
+                .with_context(|| format!("{id} has no published release for this system yet"))?;
+            if let Some(i) = mods.installed(id)
+                && !i.outdated_by(&release)
+            {
+                println!("{id} {} is the newest version.", i.label());
+                return Ok(());
+            }
+            println!("Installing {id} {} into {}", release.tag, mods.dir(id).display());
+            let mut shown = 0;
+            let installed = mods.install(id, &release, |done, total| {
+                if let Some(total) = total {
+                    let pct = (done * 100 / total.max(1)) as usize;
+                    if pct >= shown + 10 {
+                        shown = pct - pct % 10;
+                        eprint!("{shown}% ");
+                    }
+                }
+            })?;
+            eprintln!();
+            println!(
+                "{id} {} is installed. Its data is in {}",
+                installed.label(),
+                mods.data_dir(id).display()
+            );
+            Ok(())
+        }
+        ModuleCommand::Remove { name } => {
+            let id = module_id(&name)?;
+            if mods.installed(id).is_none() {
+                println!("{id} is not installed.");
+                return Ok(());
+            }
+            let kept = mods.remove(id)?;
+            println!("{id} was removed.{}", if kept { " Its data folder is kept." } else { "" });
             Ok(())
         }
     }

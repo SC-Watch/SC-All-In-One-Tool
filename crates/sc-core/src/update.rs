@@ -1,14 +1,18 @@
 //! Updating the program in place from GitHub releases.
 //!
 //! The app asks GitHub for the newest published release. If it is newer, the
-//! package for this system is downloaded, checked against the release's
-//! `sha256sums.txt`, unpacked into a staging folder next to the program, and
-//! swapped in file by file. Each file being replaced is first renamed aside
+//! package for this system is downloaded, checked against its sha256 (the one
+//! GitHub records for each release file, or the release's `sha256sums.txt`),
+//! unpacked into a staging folder next to the program, and swapped in file
+//! by file. Each file being replaced is first renamed aside
 //! (`<name>.sc-aio-old`), which Windows allows even for a running program;
 //! if anything fails, everything is put back. The `data` folder and
 //! `portable.txt` are never touched, so settings, profiles and the user's
 //! choice of where data lives survive. Left-over old files are removed the
 //! next time the program starts.
+//!
+//! The same steps install and update the modules (see [`crate::modules`]),
+//! each from its own project's releases.
 
 use anyhow::{Context, Result, bail};
 use semver::Version;
@@ -24,7 +28,10 @@ const STAGING: &str = ".sc-aio-update";
 const OLD_SUFFIX: &str = ".sc-aio-old";
 /// Set to a URL serving a GitHub-style "latest release" JSON, for testing.
 const URL_OVERRIDE: &str = "SC_AIO_UPDATE_URL";
-/// The packages are about 10 MB; anything far bigger is not ours.
+/// The same for the modules: `{repo}` in it is replaced by the module's
+/// repository, e.g. `http://127.0.0.1:8000/{repo}/latest.json`.
+pub(crate) const MODULE_URL_OVERRIDE: &str = "SC_AIO_MODULE_URL";
+/// The packages are 10 to 70 MB; anything far bigger is not ours.
 const MAX_DOWNLOAD: u64 = 300 * 1024 * 1024;
 
 pub fn current_version() -> Version {
@@ -38,6 +45,8 @@ pub fn package_suffix() -> &'static str {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
+    /// The GitHub repository it comes from, `owner/name`.
+    pub repo: String,
     pub version: Version,
     pub tag: String,
     /// The release page, with the notes on what changed.
@@ -45,6 +54,9 @@ pub struct Release {
     pub notes: String,
     pub package_name: String,
     pub package_url: String,
+    pub package_size: Option<u64>,
+    /// The package's sha256 as GitHub recorded it on upload, when it gives one.
+    pub package_sha256: Option<String>,
     pub checksums_url: Option<String>,
 }
 
@@ -66,6 +78,11 @@ struct ApiRelease {
 struct ApiAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: Option<u64>,
+    /// `sha256:<hex>` on releases made since mid 2025.
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 fn agent() -> ureq::Agent {
@@ -89,16 +106,29 @@ fn api_url() -> String {
         .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"))
 }
 
-/// Only download from this repository's releases (or from the test server
-/// when the URL is overridden).
-fn allowed_download(url: &str) -> bool {
-    std::env::var(URL_OVERRIDE).is_ok()
-        || url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
+/// Whether a test server stands in for GitHub.
+fn testing() -> bool {
+    std::env::var_os(URL_OVERRIDE).is_some() || std::env::var_os(MODULE_URL_OVERRIDE).is_some()
 }
 
-/// Read GitHub's answer. `None` when it is not newer than `current`, or has
-/// no package for this system.
-fn parse_release(json: &str, current: &Version) -> Result<Option<Release>> {
+/// Only download from the repository's own releases (or from the test server
+/// when the URL is overridden).
+fn allowed_download(url: &str, repo: &str) -> bool {
+    testing()
+        || url
+            .to_ascii_lowercase()
+            .starts_with(&format!("https://github.com/{}/releases/download/", repo.to_ascii_lowercase()))
+}
+
+/// The hex of a `sha256:<hex>` digest.
+fn sha256_digest(digest: &str) -> Option<String> {
+    let hex = digest.strip_prefix("sha256:")?.trim();
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+}
+
+/// Read GitHub's answer about a repository's latest release. `None` when it
+/// is not a published release or has no package for this system.
+pub(crate) fn read_release(json: &str, repo: &str) -> Result<Option<Release>> {
     let r: ApiRelease = serde_json::from_str(json).context("GitHub's answer could not be read")?;
     if r.draft || r.prerelease {
         return Ok(None);
@@ -106,33 +136,49 @@ fn parse_release(json: &str, current: &Version) -> Result<Option<Release>> {
     let Ok(version) = Version::parse(r.tag_name.trim_start_matches('v')) else {
         return Ok(None);
     };
-    if version <= *current {
-        return Ok(None);
-    }
     let Some(package) = r.assets.iter().find(|a| a.name.ends_with(package_suffix())) else {
         return Ok(None);
     };
     Ok(Some(Release {
+        repo: repo.to_string(),
         version,
         tag: r.tag_name.clone(),
         page_url: r.html_url.clone(),
         notes: r.body.unwrap_or_default().trim().to_string(),
         package_name: package.name.clone(),
         package_url: package.browser_download_url.clone(),
+        package_size: package.size,
+        package_sha256: package.digest.as_deref().and_then(sha256_digest),
         checksums_url: r.assets.iter().find(|a| a.name == CHECKSUMS).map(|a| a.browser_download_url.clone()),
     }))
 }
 
-/// Ask GitHub whether there is a newer release.
-pub fn check() -> Result<Option<Release>> {
-    let mut resp = match agent().get(&api_url()).header("Accept", "application/vnd.github+json").call() {
+/// Read GitHub's answer. `None` when it is not newer than `current`, or has
+/// no package for this system.
+#[cfg(test)]
+fn parse_release(json: &str, current: &Version) -> Result<Option<Release>> {
+    Ok(read_release(json, REPO)?.filter(|r| r.version > *current))
+}
+
+/// The latest published release at `url` (GitHub's `releases/latest` for
+/// `repo`). `None` when the project has published none yet.
+pub(crate) fn latest_release(url: &str, repo: &str) -> Result<Option<Release>> {
+    let mut resp = match agent().get(url).header("Accept", "application/vnd.github+json").call() {
         Ok(r) => r,
-        // No published release yet: nothing to update to.
+        // No published release yet: nothing to install or update to.
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(ureq::Error::StatusCode(403 | 429)) => bail!(
+            "GitHub refused to answer, which it does after many checks in an hour from one address; try again later"
+        ),
         Err(e) => return Err(anyhow::Error::new(e).context("could not reach GitHub to check for updates")),
     };
     let json = resp.body_mut().read_to_string().context("GitHub's answer was cut short")?;
-    parse_release(&json, &current_version())
+    read_release(&json, repo)
+}
+
+/// Ask GitHub whether there is a newer release.
+pub fn check() -> Result<Option<Release>> {
+    Ok(latest_release(&api_url(), REPO)?.filter(|r| r.version > current_version()))
 }
 
 /// The folder the program is in, if it can update itself there.
@@ -162,8 +208,8 @@ fn listed_checksum(sums: &str, file: &str) -> Option<String> {
     })
 }
 
-fn get_bytes(url: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>> {
-    if !allowed_download(url) {
+fn get_bytes(url: &str, repo: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>> {
+    if !allowed_download(url, repo) {
         bail!("refusing to download from an unexpected address: {url}");
     }
     let resp = agent().get(url).call().with_context(|| format!("could not download {url}"))?;
@@ -182,26 +228,43 @@ fn get_bytes(url: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Ve
     Ok(out)
 }
 
-/// Download the package and check it against the release's checksums.
+/// Download the package and check it against its sha256: GitHub's own record
+/// of it, else the release's checksum file.
 pub fn download(release: &Release, progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>> {
-    let sums_url = release
-        .checksums_url
-        .as_deref()
-        .context("this release has no checksum file, so the download could not be checked")?;
-    let sums = String::from_utf8(get_bytes(sums_url, |_, _| {})?).context("the checksum file is not text")?;
-    let expected = listed_checksum(&sums, &release.package_name)
-        .with_context(|| format!("the checksum file does not list {}", release.package_name))?;
-    let bytes = get_bytes(&release.package_url, progress)?;
+    let expected = match &release.package_sha256 {
+        Some(hash) => hash.clone(),
+        None => {
+            let sums_url = release
+                .checksums_url
+                .as_deref()
+                .context("this release has no checksums, so the download could not be checked")?;
+            let sums = String::from_utf8(get_bytes(sums_url, &release.repo, |_, _| {})?)
+                .context("the checksum file is not text")?;
+            listed_checksum(&sums, &release.package_name)
+                .with_context(|| format!("the checksum file does not list {}", release.package_name))?
+        }
+    };
+    let bytes = get_bytes(&release.package_url, &release.repo, progress)?;
     if sha256_hex(&bytes) != expected {
         bail!("the download did not match its checksum, so it was not used; try again");
     }
     Ok(bytes)
 }
 
+/// What unpacking a package may change in the folder it goes into.
+#[derive(Clone, Copy, Debug)]
+pub struct StageRules<'a> {
+    /// The program the package must hold.
+    pub program: &'a str,
+    /// Leave `portable.txt` out: an update keeps the user's choice of where
+    /// data lives. A first install takes the package's.
+    pub keep_portable_choice: bool,
+}
+
 /// Where a file in the package goes, relative to the program folder, or
 /// `None` to leave it out. Packages hold one top folder (`sc-aio/`); paths
 /// that would leave the program folder are refused.
-fn target_path(entry: &Path) -> Result<Option<PathBuf>> {
+fn target_path(entry: &Path, keep_portable_choice: bool) -> Result<Option<PathBuf>> {
     let mut parts = Vec::new();
     for c in entry.components() {
         match c {
@@ -216,15 +279,28 @@ fn target_path(entry: &Path) -> Result<Option<PathBuf>> {
     let rel: PathBuf = parts[1..].iter().collect();
     // The user's data and their choice of where it lives are not ours to change.
     let first = parts[1].to_string_lossy().to_ascii_lowercase();
-    if first == "data" || (parts.len() == 2 && first == crate::data::PORTABLE_MARKER) {
+    if first == "data" || (keep_portable_choice && parts.len() == 2 && first == crate::data::PORTABLE_MARKER)
+    {
         return Ok(None);
     }
     Ok(Some(rel))
 }
 
-/// Unpack a downloaded package into a fresh staging folder; returns the
-/// files, relative to it.
+/// Unpack a downloaded package of this program into a fresh staging folder;
+/// returns the files, relative to it.
 pub fn stage(package: &[u8], package_name: &str, staging: &Path) -> Result<Vec<PathBuf>> {
+    let rules = StageRules { program: program_names()[0], keep_portable_choice: true };
+    stage_with(package, package_name, staging, rules)
+}
+
+/// Unpack any package into a fresh staging folder by `rules`; returns the
+/// files, relative to it.
+pub fn stage_with(
+    package: &[u8],
+    package_name: &str,
+    staging: &Path,
+    rules: StageRules,
+) -> Result<Vec<PathBuf>> {
     if staging.exists() {
         std::fs::remove_dir_all(staging).with_context(|| format!("could not clear {}", staging.display()))?;
     }
@@ -257,7 +333,7 @@ pub fn stage(package: &[u8], package_name: &str, staging: &Path) -> Result<Vec<P
                 continue;
             }
             let name = entry.enclosed_name().context("the package contains an unsafe path")?;
-            if let Some(rel) = target_path(&name)? {
+            if let Some(rel) = target_path(&name, rules.keep_portable_choice)? {
                 let mode = entry.unix_mode();
                 write(rel, &mut entry, mode)?;
             }
@@ -271,15 +347,14 @@ pub fn stage(package: &[u8], package_name: &str, staging: &Path) -> Result<Vec<P
                 continue;
             }
             let path = entry.path()?.into_owned();
-            if let Some(rel) = target_path(&path)? {
+            if let Some(rel) = target_path(&path, rules.keep_portable_choice)? {
                 let mode = entry.header().mode().ok();
                 write(rel, &mut entry, mode)?;
             }
         }
     }
-    let names = program_names();
-    if !files.iter().any(|f| f.as_os_str() == names[0]) {
-        bail!("the package does not contain {}", names[0]);
+    if !files.iter().any(|f| f.as_os_str() == rules.program) {
+        bail!("the package does not contain {}", rules.program);
     }
     Ok(files)
 }
@@ -375,7 +450,7 @@ mod tests {
     fn api_json(tag: &str, assets: &[&str]) -> String {
         let assets: Vec<String> = assets
             .iter()
-            .map(|n| format!(r#"{{"name":"{n}","browser_download_url":"https://github.com/{REPO}/releases/download/{tag}/{n}"}}"#))
+            .map(|n| format!(r#"{{"name":"{n}","size":10,"browser_download_url":"https://github.com/{REPO}/releases/download/{tag}/{n}"}}"#))
             .collect();
         format!(
             r#"{{"tag_name":"{tag}","html_url":"https://github.com/{REPO}/releases/tag/{tag}","body":"Fixes.","draft":false,"prerelease":false,"assets":[{}]}}"#,
@@ -408,8 +483,9 @@ mod tests {
 
     #[test]
     fn package_paths() {
-        let t =
-            |s: &str| target_path(Path::new(s)).map(|o| o.map(|p| p.to_string_lossy().replace('\\', "/")));
+        let t = |s: &str| {
+            target_path(Path::new(s), true).map(|o| o.map(|p| p.to_string_lossy().replace('\\', "/")))
+        };
         assert_eq!(t("sc-aio/sc-aio").unwrap().as_deref(), Some("sc-aio"));
         assert_eq!(
             t("sc-aio/licenses/third-party.html").unwrap().as_deref(),
@@ -420,5 +496,42 @@ mod tests {
         assert_eq!(t("sc-aio").unwrap(), None);
         assert!(t("sc-aio/../evil").is_err());
         assert!(t("/etc/passwd").is_err());
+        let first = target_path(Path::new("sc-watch/portable.txt"), false).unwrap();
+        assert_eq!(first.as_deref(), Some(Path::new("portable.txt")), "a first install takes the package's");
+        assert_eq!(target_path(Path::new("sc-watch/data/x"), false).unwrap(), None);
+    }
+
+    #[test]
+    fn github_digests_are_used() {
+        let json = format!(
+            r#"{{"tag_name":"v0.4.0","html_url":"h","draft":false,"prerelease":false,"assets":[
+            {{"name":"sc-watch-0.4.0-{}","size":66674204,"browser_download_url":"https://github.com/SC-Watch/sc-watch-tool/releases/download/v0.4.0/x",
+              "digest":"sha256:8C93739081A3C0A2AFF42AB7A9AF68B4A1AE353C4D5EBB6A4053586696BB04A8"}}]}}"#,
+            package_suffix()
+        );
+        let r = read_release(&json, "SC-Watch/sc-watch-tool").unwrap().unwrap();
+        assert_eq!(r.version, Version::new(0, 4, 0));
+        assert_eq!(r.package_size, Some(66674204));
+        assert_eq!(
+            r.package_sha256.as_deref(),
+            Some("8c93739081a3c0a2aff42ab7a9af68b4a1ae353c4d5ebb6a4053586696bb04a8")
+        );
+        assert_eq!(sha256_digest("sha512:00"), None);
+        assert_eq!(sha256_digest("sha256:abc"), None, "too short");
+    }
+
+    #[test]
+    fn downloads_only_from_the_repository() {
+        if testing() {
+            return;
+        }
+        let r = "SC-Watch/sc-watch-tool";
+        assert!(allowed_download("https://github.com/SC-Watch/sc-watch-tool/releases/download/v1/a.zip", r));
+        assert!(allowed_download("https://github.com/sc-watch/SC-WATCH-TOOL/releases/download/v1/a.zip", r));
+        assert!(!allowed_download("https://github.com/SC-Watch/other/releases/download/v1/a.zip", r));
+        assert!(!allowed_download(
+            "https://example.com/SC-Watch/sc-watch-tool/releases/download/v1/a.zip",
+            r
+        ));
     }
 }

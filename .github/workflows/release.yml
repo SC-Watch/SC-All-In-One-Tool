@@ -29,7 +29,11 @@ jobs:
   build:
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        # Linux builds on the oldest supported Ubuntu: a program only runs on
+        # systems with at least the glibc it was built against, and
+        # ubuntu-latest (26.04, glibc 2.43) made v0.2.0 need the newest
+        # distributions.
+        os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

@@ -15,6 +15,8 @@ pub enum Purpose {
     /// Set the program of the "Launch with" item at this index.
     BrowseProgram(usize),
     AddInstall,
+    /// Copy another copy's data into this module.
+    ImportModuleData(sc_core::modules::ModuleId),
 }
 
 pub enum Kind {

@@ -20,6 +20,7 @@ pub mod keymap;
 pub mod keys;
 pub mod launch;
 pub mod mapper;
+pub mod modules;
 pub mod ops;
 pub mod profiles;
 pub mod update;

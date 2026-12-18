@@ -99,6 +99,27 @@ fn build_command(target: &str, args: &str) -> Command {
     cmd
 }
 
+/// Show a folder in the file manager, or open a file or web address with
+/// whatever the desktop opens it with.
+pub fn open_path(target: &str) -> Result<()> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("explorer");
+        c.arg(target);
+        c
+    } else {
+        let mut c = Command::new("xdg-open");
+        c.arg(target);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = cmd.spawn().with_context(|| format!("could not open {target}"))?;
+    // Collect it when it is done, so it does not linger as a zombie.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// Split an argument string on spaces, keeping "quoted parts" together.
 pub fn split_args(s: &str) -> Vec<String> {
     let mut out = Vec::new();

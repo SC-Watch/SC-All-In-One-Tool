@@ -108,7 +108,7 @@ pub fn clean_up_in_background() {
 }
 
 enum Do {
-    Install(Release),
+    Install(Box<Release>),
     Dismiss(String),
     Hide,
     Restart(PathBuf),
@@ -141,7 +141,7 @@ impl App {
                                 todo = Some(Do::Dismiss(r.version.to_string()));
                             }
                             if primary_button(ui, "Update now").clicked() {
-                                todo = Some(Do::Install(r.clone()));
+                                todo = Some(Do::Install(Box::new(r.clone())));
                             }
                             if ui.button("What's new").clicked() {
                                 todo = Some(Do::Open(r.page_url.clone()));
@@ -201,7 +201,7 @@ impl App {
                             todo = Some(Do::Hide);
                         }
                         if ui.button("Try again").clicked() {
-                            todo = Some(Do::Install(release.clone()));
+                            todo = Some(Do::Install(Box::new(release.clone())));
                         }
                         if ui.button("Download page").clicked() {
                             todo = Some(Do::Open(release.page_url.clone()));
@@ -218,7 +218,7 @@ impl App {
         match todo {
             Some(Do::Install(r)) => {
                 let ctx = ui.ctx().clone();
-                self.updater.install(&ctx, r);
+                self.updater.install(&ctx, *r);
             }
             Some(Do::Dismiss(v)) => {
                 self.config.update_dismissed = Some(v);
