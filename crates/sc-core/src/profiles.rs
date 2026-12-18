@@ -1,13 +1,18 @@
 //! Named snapshots of a game version's settings: bindings (with each
 //! device's saturation, deadzones, curves and invert settings),
 //! `attributes.xml` and `user.cfg`.
+//!
+//! A profile leaves out the game's telemetry passphrase and the other
+//! settings of its Telemetry API ([`attributes::is_telemetry`],
+//! [`user_cfg::is_telemetry_line`]).
 
 use crate::data::DataDir;
-use crate::fsutil::{safe_file_name, write_atomic};
+use crate::fsutil::{TextFile, safe_file_name, write_atomic};
 use crate::install::Channel;
+use crate::{attributes, user_cfg};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const META: &str = "profile.toml";
 pub const CONTROLS_FILE: &str = "actionmaps.xml";
@@ -52,6 +57,8 @@ impl Profile {
     }
 }
 
+/// The saved profiles, by name. A profile saved by an older version may hold
+/// the telemetry passphrase: it is removed from it here.
 pub fn list(data: &DataDir) -> Result<Vec<Profile>> {
     let dir = data.profiles_dir();
     if !dir.exists() {
@@ -63,7 +70,12 @@ pub fn list(data: &DataDir) -> Result<Vec<Profile>> {
         let meta_path = path.join(META);
         let Ok(text) = std::fs::read_to_string(&meta_path) else { continue };
         if let Ok(meta) = toml::from_str::<ProfileMeta>(&text) {
-            out.push(Profile { meta, dir: path });
+            let profile = Profile { meta, dir: path };
+            // A file that cannot be cleaned (not valid XML, say) stays as it
+            // is: the profile still lists, and a restore never writes its
+            // telemetry settings back.
+            let _ = remove_telemetry(&profile);
+            out.push(profile);
         }
     }
     out.sort_by_key(|p| p.meta.name.to_lowercase());
@@ -88,7 +100,15 @@ pub fn save(data: &DataDir, name: &str, channel: &Channel, overwrite: bool) -> R
         (channel.attributes(), ATTRIBUTES_FILE),
         (channel.user_cfg(), USER_CFG_FILE),
     ];
-    if !sources.iter().any(|(p, _)| p.is_file()) {
+    // Read everything first, so a file that cannot be read leaves any
+    // profile being replaced as it was.
+    let mut files = Vec::new();
+    for (src, file) in sources {
+        if src.is_file() {
+            files.push((file, profile_copy(&src, file)?));
+        }
+    }
+    if files.is_empty() {
         bail!(
             "{} has no settings files yet. Start the game once and change a setting, then save.",
             channel.name
@@ -110,11 +130,8 @@ pub fn save(data: &DataDir, name: &str, channel: &Channel, overwrite: bool) -> R
         n += 1;
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
-    for (src, file) in sources {
-        if src.is_file() {
-            std::fs::copy(&src, dir.join(file))
-                .with_context(|| format!("could not copy {}", src.display()))?;
-        }
+    for (file, bytes) in files {
+        write_atomic(&dir.join(file), &bytes)?;
     }
     let meta = ProfileMeta {
         name: name.to_string(),
@@ -123,6 +140,46 @@ pub fn save(data: &DataDir, name: &str, channel: &Channel, overwrite: bool) -> R
     };
     write_atomic(&dir.join(META), toml::to_string_pretty(&meta)?.as_bytes())?;
     Ok(Profile { meta, dir })
+}
+
+/// A settings file's contents as a profile keeps them: without the
+/// telemetry settings.
+fn profile_copy(src: &Path, file: &str) -> Result<Vec<u8>> {
+    let bytes = std::fs::read(src).with_context(|| format!("could not read {}", src.display()))?;
+    without_telemetry(bytes, file).with_context(|| format!("could not read {}", src.display()))
+}
+
+fn without_telemetry(bytes: Vec<u8>, file: &str) -> Result<Vec<u8>> {
+    Ok(match file {
+        ATTRIBUTES_FILE => {
+            let xml = TextFile::from_string(std::str::from_utf8(&bytes)?.to_string());
+            match attributes::without_telemetry(&xml.text)? {
+                Some(text) => xml.with_text(text).into_bytes(),
+                None => bytes,
+            }
+        }
+        USER_CFG_FILE => user_cfg::without_telemetry(&bytes).unwrap_or(bytes),
+        _ => bytes,
+    })
+}
+
+/// Take the telemetry settings out of a profile saved by an older version.
+/// Returns whether anything was removed.
+pub fn remove_telemetry(profile: &Profile) -> Result<bool> {
+    let attrs = remove_telemetry_from(&profile.attributes(), ATTRIBUTES_FILE);
+    let cfg = remove_telemetry_from(&profile.user_cfg(), USER_CFG_FILE);
+    Ok(attrs? | cfg?)
+}
+
+fn remove_telemetry_from(path: &Path, file: &str) -> Result<bool> {
+    let Ok(bytes) = std::fs::read(path) else { return Ok(false) };
+    let clean = without_telemetry(bytes.clone(), file)
+        .with_context(|| format!("could not read {}", path.display()))?;
+    if clean == bytes {
+        return Ok(false);
+    }
+    write_atomic(path, &clean)?;
+    Ok(true)
 }
 
 pub fn delete(data: &DataDir, name: &str) -> Result<()> {

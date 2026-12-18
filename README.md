@@ -11,6 +11,8 @@ A small, free tool for Star Citizen pilots, for Windows and Linux. It does five 
   game version (LIVE, PTU, …). A profile holds your bindings with each device's saturation, deadzones,
   curves and inverts; your graphics, display and other settings; and `user.cfg`. Restore only the parts you
   want: graphics without audio, say. Bindings are moved to whatever numbers your devices have today.
+  Profiles leave out the game's telemetry passphrase and other Telemetry API settings, so a restore never
+  changes them and apps such as StarDeck stay connected.
 - **Key mapping.** Make stick buttons hold keys or move the mouse, like JoyToKey, so you need one program
   fewer. Mostly used to hold a modifier such as Right Ctrl from a stick button, for bindings like
   `js3_rctrl+button21`. Import your JoyToKey profiles to start from your existing setup.
