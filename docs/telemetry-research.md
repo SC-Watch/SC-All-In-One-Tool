@@ -383,7 +383,9 @@ distributing it looks like a conflict** (not legal advice). Options:
    5.0 additions. Whether the field list itself can be reused is a legal question.
 3. **Ask CIG** (legal@cloudimperiumgames.com) whether a GPL project may use the SDK or the protos.
 
-Option 1 is the cleanest. Whichever you choose, rules 5 to 8 above apply to the MFD.
+**Decided (December 2026): option 1.** The MFD is its own program in its own repository, and SC
+All-In-One installs and starts it as a module. Rules 5 to 8 above apply to the MFD. See
+[Plan for the MFD program](#plan-for-the-mfd-program).
 
 ## Building it in Rust
 
@@ -449,10 +451,61 @@ The game's other telemetry options probably sit in the same file, so a restore c
 telemetry or actions on or off. Worth keeping these attributes out of profiles before releasing
 any telemetry feature.
 
+## Plan for the MFD program
+
+**What goes where**
+
+| | SC All-In-One (GPL-3.0) | MFD program (own repository) |
+|---|---|---|
+| SDK code | None | SDK crates as git dependencies, under CIG's terms |
+| Its own code | GPL as today | A permissive licence such as MIT, which adds no restrictions to the SDK parts |
+| Jobs | Install, update and start the MFD (a `Spec` entry in `crates/sc-core/src/modules.rs`); optionally turn the telemetry options on in `user.cfg` | Connect, read the passphrase, draw the pages, send actions |
+
+**Rules the MFD has to follow** (SDK licence sections 3 to 5):
+
+- Free, no ads or paywalls. Its own name, with no CIG names or art.
+- Its README says it is unofficial and independent of RSI and CIG, explains what it does, its limits
+  and its data use before installation, and gives a support and privacy contact.
+- Actions only from a deliberate player press. Telemetry never triggers an action. Data stays on
+  the PC and connected devices.
+
+**Code it can reuse**
+
+- The SDK crates: client, mock server and field catalog.
+- StarDeck's `game_install.rs`, which reads the passphrase from `attributes.xml`. It is under the
+  SDK licence, so the MFD can adapt it, keeping the notices and marking changes.
+- Not `sc-core`, which is GPL. If the MFD needs this tool's joystick reading for physical buttons,
+  you can put those files under a permissive licence as well, since you hold their copyright.
+
+**Building**
+
+- `protoc` must be installed on the CI runners for Windows and Linux, or supplied by a crate such as
+  `protoc-bin-vendored` through the `PROTOC` environment variable.
+- The SDK crates need `tokio`; with egui, run the client on its own runtime thread and read the
+  latest frame from the `watch` channel each repaint.
+
+**Two ways to start**
+
+| | egui, like SC All-In-One | Fork of CIG's Telemetry Viewer |
+|---|---|---|
+| Stack | Rust only | Tauri 2: Rust backend, TypeScript, Vite and Tailwind front end |
+| Already done | Connection and formatting (SDK crates) | Also about 5,400 lines of dashboard panels and gauges: altitude tape, heading, arc dials, shields, quantum, power, warning lights, weapons, flight assists, vitals, contract; and an Actions tab |
+| Platforms | Windows and Linux, one small program | CIG ships it for Windows (WebView2). Linux would need WebKitGTK and is untested. |
+| Fork rules | None | New name, marked unofficial, the README line from `TRADEMARKS.md` |
+| Look | Matches SC All-In-One | A web dashboard of panels, to be reworked into MFD pages |
+
+**First milestone (read-only)**
+
+1. Connect to the mock server, then the game, with the passphrase read from the profile.
+2. Show the connection state and grey everything out when the stream goes stale.
+3. A flight page (speed, altitudes, vertical speed, heading, fuel, boost, gear) and a ship page
+   (shields, hull, power, warning lights, quantum drive).
+4. Switch pages from `operator_mode` and seat changes.
+
+Then on-screen buttons for actions, then physical buttons.
+
 ## Open questions
 
-- Which route for the licence (separate module, clean-room client, or asking CIG)?
 - Which display: a monitor window, a microcontroller screen, a tablet, or several?
-- Read-only first, or actions from the start?
-- Should SC All-In-One get a small "telemetry on/off and passphrase" helper whichever route is
-  taken? It doesn't need SDK code: it only edits `user.cfg` and reads `attributes.xml`.
+- Start in egui or from a fork of the Telemetry Viewer?
+- The MFD's name and its repository.
