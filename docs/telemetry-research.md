@@ -269,6 +269,32 @@ Categories CIG lists: lights, mobiGlas and other player actions, emotes, seat an
 doors, ship power, and flight controls such as landing gear, VTOL and flight assists. Nothing used
 for combat.
 
+**Is there a full list?** CIG doesn't publish one: the docs name only the categories and a few
+examples, and the game's answer to `ListTriggerableActions` is the authority. The closest is
+CIG's own snapshot in the StarDeck plugin,
+[`actions.toml`](https://github.com/cig-oss/sc-stardeck-plugin/blob/main/actions.toml)
+(StarDeck v1.0.1, December 2026): **193 actions in 17 categories, 7 holdable**. Its `category`
+values are the strings the game returns:
+
+| Category | Actions | Category | Actions |
+|---|---|---|---|
+| `spaceship_movement` | 51 | `lights_controller` | 3 |
+| `player_emotes` | 34 | `spaceship_scanning` | 3 |
+| `seat_general` | 26 | `spaceship_general` | 2 |
+| `spaceship_weapons` | 21 | `player_choice` | 1 |
+| `spaceship_salvage` | 16 | `spaceship_docking` | 1 |
+| `spaceship_power` | 12 | `spaceship_quantum` | 1 |
+| `player_input_optical_tracking` | 9 | `spaceship_radar` | 1 |
+| `spaceship_mining` | 6 | `spaceship_target_hailing` | 1 |
+| `player` | 5 | | |
+
+Holdable: `foip_pushtotalk`, `foip_pushtotalk_proximity`, `foip_viewownplayer`,
+`v_ifcs_speed_limiter_up`, `v_ifcs_speed_limiter_down`, `v_invoke_ping`, `v_scanning_trigger_scan`.
+
+To log the live list from the game, the MFD has `sc-watch-mfd --list-actions`: it asks once,
+prints the actions by category and saves them to a Markdown or CSV file. Running it after each
+game release shows what changed.
+
 Action names StarDeck's source knows about (the real list comes from the game):
 
 - **Flight:** `v_toggle_landing_system`, `v_deploy_landing_system`, `v_retract_landing_system`,
