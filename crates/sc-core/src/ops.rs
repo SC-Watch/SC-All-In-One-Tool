@@ -10,6 +10,7 @@ use crate::fsutil::{TextFile, write_atomic};
 use crate::install::Channel;
 use crate::joysticks::{self, DeviceRow, FixPlan, JoystickSet};
 use crate::profiles::Profile;
+use crate::user_cfg;
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -201,6 +202,8 @@ pub fn restore_profile(
         out.controls = Some(plan);
     }
 
+    // Neither file's telemetry settings are restored, even from a profile
+    // saved by an older version: the live passphrase and switches stay.
     if do_attrs {
         let saved = TextFile::read(&profile.attributes())?;
         let target = channel.attributes();
@@ -210,16 +213,22 @@ pub fn restore_profile(
             write_atomic(&target, live.with_text(text).as_bytes())?;
             out.attributes = Some(stats);
         } else {
-            std::fs::create_dir_all(channel.profile_dir())?;
-            std::fs::copy(profile.attributes(), &target)
-                .with_context(|| format!("could not write {}", target.display()))?;
+            let text = attributes::without_telemetry(&saved.text)?.unwrap_or_else(|| saved.text.clone());
+            write_atomic(&target, saved.with_text(text).as_bytes())?;
             out.attributes = Some(MergeStats::default());
         }
     }
 
     if do_cfg {
-        let bytes = std::fs::read(profile.user_cfg())?;
-        write_atomic(&channel.user_cfg(), &bytes)?;
+        let saved = std::fs::read(profile.user_cfg())
+            .with_context(|| format!("could not read {}", profile.user_cfg().display()))?;
+        let target = channel.user_cfg();
+        let live = match std::fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("could not read {}", target.display())),
+        };
+        write_atomic(&target, &user_cfg::restore(live.as_deref(), &saved))?;
         out.user_cfg = true;
     }
     Ok(out)
