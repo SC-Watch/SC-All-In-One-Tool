@@ -295,6 +295,14 @@ To log the live list from the game, the MFD has `sc-watch-mfd --list-actions`: i
 prints the actions by category and saves them to a Markdown or CSV file. Running it after each
 game release shows what changed.
 
+**The live game, December 2026.** The first list from the live game (19 December 2026, on Linux,
+with Game Telemetry Actions on) had **191 actions in 17 categories, 5 holdable**: StarDeck's 193
+less `foip_pushtotalk` and `foip_pushtotalk_proximity`, both holdable, so
+`player_input_optical_tracking` had 7. Every other name, category and holdable flag matched. Why
+those two were missing isn't known: the game may not offer push-to-talk to apps, or may leave it
+out while voice chat isn't set up. The full list is in the MFD repository,
+[`docs/actions/live-2026-12-19.md`](https://github.com/SC-Watch/sc-watch-mfd/blob/main/docs/actions/live-2026-12-19.md).
+
 Action names StarDeck's source knows about (the real list comes from the game):
 
 - **Flight:** `v_toggle_landing_system`, `v_deploy_landing_system`, `v_retract_landing_system`,
