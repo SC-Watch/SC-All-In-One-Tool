@@ -252,6 +252,7 @@ fn icon(id: ModuleId) -> &'static str {
     match id {
         ModuleId::ScWatch => "👁",
         ModuleId::MiningOverlay => "⛏",
+        ModuleId::Mfd => "🖥",
     }
 }
 
@@ -420,7 +421,7 @@ impl App {
         card(ui, |ui| {
             section_title(ui, "Modules");
             ui.label(weak(
-                "Your other SC-Watch tools, run from here. Each one turned on gets its own page in the sidebar, where it is installed, updated, started and stopped. Each lives in its own folder under modules beside this program, with its own data.",
+                "Your other SC-Watch tools, run from here. Each one turned on gets its own page in the sidebar, where it is installed, updated, started and stopped. Each lives in its own folder under modules beside this program, with any data it keeps.",
             ));
             ui.add_space(6.0);
             for id in ModuleId::ALL {
@@ -552,10 +553,12 @@ impl App {
                     }
                     Latest::Known(Some(r)) => {
                         let size = r.package_size.map(|s| format!(" ({})", megabytes(s))).unwrap_or_default();
-                        ui.label(format!(
-                            "It goes in {}, with its own data folder.",
-                            self.mods.sup.modules.dir(id).display()
-                        ));
+                        let dir = self.mods.sup.modules.dir(id);
+                        ui.label(if spec.keeps_data {
+                            format!("It goes in {}, with its own data folder.", dir.display())
+                        } else {
+                            format!("It goes in {}.", dir.display())
+                        });
                         ui.horizontal(|ui| {
                             let install = ui.add_enabled(
                                 !busy,
@@ -731,7 +734,11 @@ impl App {
                     });
                 }
             });
-            ui.label(weak("Updates come from its own releases on GitHub. They replace its programs only: its data folder is kept.").small());
+            ui.label(weak(if spec.keeps_data {
+                "Updates come from its own releases on GitHub. They replace its programs only: its data folder is kept."
+            } else {
+                "Updates come from its own releases on GitHub."
+            }).small());
         });
 
         if installed.is_some() {
@@ -763,6 +770,22 @@ impl App {
             ui.add_space(16.0);
             card(ui, |ui| {
                 section_title(ui, "Its data");
+                if !spec.keeps_data {
+                    ui.label(weak("It keeps none: no settings, history or files of its own. What it needs, it reads each time it starts.").small());
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let stopped = state == State::Stopped && !busy;
+                            let remove = ui.add_enabled(
+                                stopped && !self.mods.sup.running_from_folder(id),
+                                egui::Button::new("Remove…"),
+                            );
+                            if remove.on_disabled_hover_text("Stop it first").clicked() {
+                                todo = Some(Do::Remove);
+                            }
+                        });
+                    });
+                    return;
+                }
                 let data = self.mods.sup.modules.data_dir(id);
                 path_label(ui, &data);
                 ui.label(weak("Its settings and everything it keeps. Updating or removing it leaves this folder alone.").small());
@@ -854,10 +877,15 @@ impl App {
         egui::Modal::new(egui::Id::unique("remove-module")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading(format!("Remove {id}?"));
-            ui.label(format!(
-                "Its programs are deleted from {}. Its data folder stays, so installing it again carries on where it was.",
-                self.mods.sup.modules.dir(id).display()
-            ));
+            let dir = self.mods.sup.modules.dir(id);
+            ui.label(if id.spec().keeps_data {
+                format!(
+                    "Its programs are deleted from {}. Its data folder stays, so installing it again carries on where it was.",
+                    dir.display()
+                )
+            } else {
+                format!("Its folder, {}, is deleted. It keeps no data, so installing it again is all it takes to have it back.", dir.display())
+            });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(RichText::new("Remove").color(egui::Color32::WHITE)).fill(RED)).clicked() {
@@ -870,7 +898,8 @@ impl App {
         });
         if remove {
             match self.mods.sup.modules.remove(id) {
-                Ok(_) => self.say(format!("{id} was removed; its data is kept."), Tone::Good),
+                Ok(true) => self.say(format!("{id} was removed; its data is kept."), Tone::Good),
+                Ok(false) => self.say(format!("{id} was removed."), Tone::Good),
                 Err(e) => self.say(format!("{e:#}"), Tone::Bad),
             }
             self.mods.refresh_installed(id);

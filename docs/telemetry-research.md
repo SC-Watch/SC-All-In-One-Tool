@@ -409,8 +409,9 @@ distributing it looks like a conflict** (not legal advice). Options:
    5.0 additions. Whether the field list itself can be reused is a legal question.
 3. **Ask CIG** (legal@cloudimperiumgames.com) whether a GPL project may use the SDK or the protos.
 
-**Decided (December 2026): option 1.** The MFD is its own program in its own repository, and SC
-All-In-One installs and starts it as a module. Rules 5 to 8 above apply to the MFD. See
+**Decided (December 2026): option 1.** The MFD is its own program in its own repository,
+[SC-Watch/sc-watch-mfd](https://github.com/SC-Watch/sc-watch-mfd), and SC All-In-One installs and
+starts it as the **SC Watch MFD** module (`modules/mfd`). Rules 5 to 8 above apply to the MFD. See
 [Plan for the MFD program](#plan-for-the-mfd-program).
 
 ## Building it in Rust

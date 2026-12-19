@@ -1,10 +1,10 @@
-//! Modules: the other SC-Watch projects, SC Watch and the Mining overlay,
-//! installed into this tool's own folder and run from it.
+//! Modules: the other SC-Watch projects, SC Watch, the Mining overlay and
+//! SC Watch MFD, installed into this tool's own folder and run from it.
 //!
 //! Each lives in `modules/<key>/` beside the program, unpacked from its own
-//! project's release package, so the tool stays one folder: each module's
-//! `data` folder sits in its own folder (both keep their data beside their
-//! program). Installing and updating use the same steps as this program's
+//! project's release package, so the tool stays one folder: a module's
+//! `data` folder sits in its own folder (those that keep data keep it beside
+//! their program; the MFD keeps none). Installing and updating use the same steps as this program's
 //! own updater: the package is checked against GitHub's sha256 of it,
 //! unpacked into a staging folder and swapped in, and `data` and the user's
 //! `portable.txt` choice are never touched. A small `sc-aio-module.toml`
@@ -14,7 +14,7 @@
 //! its own; what it prints goes to `sc-aio-output.log` in its folder, which
 //! the app shows. To stop, SC Watch gets Ctrl+C on Linux and, on Windows,
 //! where there is no console to send it to, its stop file (`sc-aio-stop`,
-//! named to it in `SCW_STOP_FILE`); the overlay is ended. Either way it is
+//! named to it in `SCW_STOP_FILE`); the others are ended. Either way it is
 //! ended outright if it has not stopped within a few seconds.
 //!
 //! SC Watch has its own mining overlay, so the separate Mining overlay is
@@ -52,6 +52,7 @@ const SHORT_NAME: usize = 15;
 pub enum ModuleId {
     ScWatch,
     MiningOverlay,
+    Mfd,
 }
 
 /// What the tool knows about one module.
@@ -72,6 +73,9 @@ pub struct Spec {
     /// Set when it is started from here: it then never opens a terminal
     /// window for itself on Linux.
     pub terminal_env: &'static str,
+    /// Whether it keeps settings or anything else of its own. One that keeps
+    /// nothing has no data folder to show, copy in or keep.
+    pub keeps_data: bool,
     /// Files only its data folder has, to recognise one when importing.
     pub data_markers: &'static [&'static str],
     /// Whether it keeps its data beside the program only while
@@ -99,6 +103,7 @@ const SC_WATCH: Spec = Spec {
     program: "sc-watch",
     processes: &["sc-watch", "sc-watch-watcher"],
     terminal_env: "SCW_IN_TERMINAL",
+    keeps_data: true,
     data_markers: &["sc-watch.db", "settings.json"],
     user_data_folder: Some("sc-watch"),
     handles_ctrl_c: true,
@@ -117,19 +122,44 @@ const MINING_OVERLAY: Spec = Spec {
     program: "sc-mining-overlay",
     processes: &["sc-mining-overlay"],
     terminal_env: "SCMO_IN_TERMINAL",
+    keeps_data: true,
     data_markers: &["settings.txt"],
     user_data_folder: None,
     handles_ctrl_c: false,
     stop_file_env: None,
 };
 
+// Built on CIG's Star Citizen SDK, under CIG's own licence: it is a program
+// of its own for that reason, and nothing of the SDK is in this one.
+const MFD: Spec = Spec {
+    id: ModuleId::Mfd,
+    key: "mfd",
+    name: "SC Watch MFD",
+    summary: "A multi-function display from Star Citizen's own telemetry: flight, ship, weapons, \
+              navigation and game data in a window for a second screen. Read-only: it triggers nothing \
+              in the game. Turn on Game Telemetry in the game's options; it reads the passphrase from \
+              your game profile and keeps no data. An early prototype, unofficial and not endorsed by \
+              Cloud Imperium Games.",
+    repo: "SC-Watch/sc-watch-mfd",
+    program: "sc-watch-mfd",
+    processes: &["sc-watch-mfd"],
+    terminal_env: "SCMFD_IN_TERMINAL",
+    keeps_data: false,
+    data_markers: &[],
+    user_data_folder: None,
+    // It keeps nothing to save, so being ended is all the stopping it needs.
+    handles_ctrl_c: false,
+    stop_file_env: None,
+};
+
 impl ModuleId {
-    pub const ALL: [ModuleId; 2] = [ModuleId::ScWatch, ModuleId::MiningOverlay];
+    pub const ALL: [ModuleId; 3] = [ModuleId::ScWatch, ModuleId::MiningOverlay, ModuleId::Mfd];
 
     pub fn spec(self) -> &'static Spec {
         match self {
             ModuleId::ScWatch => &SC_WATCH,
             ModuleId::MiningOverlay => &MINING_OVERLAY,
+            ModuleId::Mfd => &MFD,
         }
     }
     pub fn key(self) -> &'static str {
@@ -395,6 +425,9 @@ impl Modules {
     /// aside beside it as `data-before-import-<time>`, which is returned.
     pub fn import_data(&self, id: ModuleId, from: &Path) -> Result<Option<PathBuf>> {
         let spec = id.spec();
+        if !spec.keeps_data {
+            bail!("{} keeps no data, so there is none to copy in", spec.name);
+        }
         if Scan::now().running(id) {
             bail!(
                 "{} is running; stop it first, wherever it runs from, so its data is not changing",
@@ -888,6 +921,7 @@ mod tests {
         for here in [true, false] {
             assert_eq!(first_stop(ScWatch, here, false), Stop::Signal(Signal::Interrupt));
             assert_eq!(first_stop(MiningOverlay, here, false), Stop::Signal(Signal::Term));
+            assert_eq!(first_stop(Mfd, here, false), Stop::Signal(Signal::Term));
         }
         // Windows: the stop file to an SC Watch started from here, which
         // was told where it is; any other is ended.
@@ -895,6 +929,7 @@ mod tests {
         assert_eq!(first_stop(ScWatch, false, true), Stop::Signal(Signal::Kill));
         assert_eq!(first_stop(MiningOverlay, true, true), Stop::Signal(Signal::Kill));
         assert_eq!(first_stop(MiningOverlay, false, true), Stop::Signal(Signal::Kill));
+        assert_eq!(first_stop(Mfd, true, true), Stop::Signal(Signal::Kill));
     }
 
     #[test]
@@ -904,6 +939,19 @@ mod tests {
             assert_eq!(ModuleId::from_key(&id.key().to_uppercase()), Some(id));
         }
         assert_eq!(ModuleId::from_key("nope"), None);
+    }
+
+    #[test]
+    fn data_is_known_for_each_module() {
+        for id in ModuleId::ALL {
+            let spec = id.spec();
+            assert_eq!(spec.keeps_data, !spec.data_markers.is_empty(), "{id}");
+            assert!(spec.keeps_data || spec.user_data_folder.is_none(), "{id}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let modules = Modules::at(tmp.path().join("modules"));
+        let why = modules.import_data(ModuleId::Mfd, tmp.path()).unwrap_err().to_string();
+        assert!(why.contains("keeps no data"), "{why}");
     }
 
     #[test]
@@ -923,6 +971,11 @@ mod tests {
         let scan = Scan::from_procs(vec![p("sc-watch-watcher", None), p("sc-aio", None)]);
         assert!(scan.running(ModuleId::ScWatch));
         assert!(!scan.running(ModuleId::MiningOverlay));
+        assert!(!scan.running(ModuleId::Mfd));
+        // The MFD's name starts like SC Watch's, but is neither of its programs.
+        let scan = Scan::from_procs(vec![p("sc-watch-mfd", Some("/m/mfd/sc-watch-mfd"))]);
+        assert!(scan.running(ModuleId::Mfd));
+        assert!(!scan.running(ModuleId::ScWatch));
     }
 
     #[test]

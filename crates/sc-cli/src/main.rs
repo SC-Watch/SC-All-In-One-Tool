@@ -260,11 +260,15 @@ fn module(cmd: ModuleCommand) -> Result<()> {
                 }
             })?;
             eprintln!();
-            println!(
-                "{id} {} is installed. Its data is in {}",
-                installed.label(),
-                mods.data_dir(id).display()
-            );
+            if id.spec().keeps_data {
+                println!(
+                    "{id} {} is installed. Its data is in {}",
+                    installed.label(),
+                    mods.data_dir(id).display()
+                );
+            } else {
+                println!("{id} {} is installed in {}", installed.label(), mods.dir(id).display());
+            }
             Ok(())
         }
         ModuleCommand::Remove { name } => {
