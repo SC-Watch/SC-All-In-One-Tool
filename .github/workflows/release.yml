@@ -5,7 +5,9 @@
 #   packages and sha256sums.txt. Check it and press Publish; publishing
 #   creates the tag.
 # - Pushing a tag (git tag v0.2.0 && git push origin v0.2.0), or making a
-#   release on the Releases page: the same, for that tag.
+#   release on the Releases page: the same, for that tag. Publishing a draft
+#   creates its tag too, which starts this again; that run leaves a published
+#   release that has its packages as it is.
 # - "Run workflow" without the box, on any branch: test builds as artifacts.
 #
 # Notes come from .github/release-notes/<tag>.md when it exists, otherwise
@@ -136,11 +138,22 @@ jobs:
           fi
           if gh release view "$TAG" --repo "$repo" >/dev/null 2>&1; then
             is_draft=$(gh release view "$TAG" --repo "$repo" --json isDraft --jq .isDraft)
-            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$is_draft" != true ]; then
-              echo "::error::$TAG is already published. Set a new version in Cargo.toml first."
-              exit 1
+            if [ "$is_draft" != true ]; then
+              if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+                echo "::error::$TAG is already published. Set a new version in Cargo.toml first."
+                exit 1
+              fi
+              # Publishing a draft creates its tag, which starts this workflow
+              # again: what was published stays as it is.
+              packages=$(gh release view "$TAG" --repo "$repo" --json assets \
+                --jq '[.assets[].name | select(endswith("windows-x86_64.zip") or endswith("linux-x86_64.tar.gz"))] | length')
+              if [ "$packages" -ge 2 ]; then
+                echo "$TAG is published with its packages; they are left as they are."
+                exit 0
+              fi
             fi
-            # A draft from an earlier run, or a release made on the Releases page.
+            # A draft from an earlier run, or a release made on the Releases
+            # page without the packages.
             gh release upload "$TAG" --repo "$repo" --clobber release/*
           else
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && gh api "repos/$repo/git/ref/tags/$TAG" >/dev/null 2>&1; then

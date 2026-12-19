@@ -15,8 +15,9 @@ A small, free tool for Star Citizen pilots, for Windows and Linux. It does five 
   fewer. Mostly used to hold a modifier such as Right Ctrl from a stick button, for bindings like
   `js3_rctrl+button21`. Import your JoyToKey profiles to start from your existing setup.
 - **Launch with.** Start TrackIR, JoyToKey, OBS, the RSI Launcher or anything else together, with one click.
-- **Modules.** Install, update and run the other SC-Watch tools from the same window: **SC Watch** and the
-  **Mining overlay**. Each gets its own page and lives in its own folder inside this one, with its own data.
+- **Modules.** Install, update and run the other SC-Watch tools from the same window: **SC Watch**, the
+  **Mining overlay** and **SC Watch MFD**. Each gets its own page and lives in its own folder inside this one,
+  with its own data.
 
 It works with any device the game sees: VKB, Virpil, Thrustmaster, Winwing, Logitech and the rest.
 
@@ -98,13 +99,17 @@ SC All-In-One can install and run the other SC-Watch tools for you:
   flight HUD after a ping, looks them up and shows them in a page in your browser.
 - **Mining overlay** ([sc-watch-mining-overlay](https://github.com/SC-Watch/sc-watch-mining-overlay)):
   IRIS's mining overlay on its own.
+- **SC Watch MFD** ([sc-watch-mfd](https://github.com/SC-Watch/sc-watch-mfd)): a multi-function display
+  for a second screen, from the game's own telemetry (Game Telemetry on in the game's options). It only
+  reads; it triggers nothing in the game, and keeps no data. It is built on CIG's Star Citizen SDK, which
+  has its own licence, so it is a program of its own and comes with that licence. An early prototype.
 
 Turn one on under **Settings → Modules** and it gets its own page in the sidebar. There you install it from
 its own GitHub releases (each download is checked against GitHub's sha256 of it), update it, start and stop
-it, and read what it prints. Each module lives in its own folder next to the program, `modules/sc-watch` or
-`modules/mining-overlay`, with its own `data` folder, so the whole tool stays one folder. Updating or
-removing a module never touches its data. Used SC Watch on its own before? **Copy in from another copy…** on
-its page brings that copy's data over.
+it, and read what it prints. Each module lives in its own folder next to the program, `modules/sc-watch`,
+`modules/mining-overlay` or `modules/mfd`, with its own `data` folder if it keeps data, so the whole tool
+stays one folder. Updating or removing a module never touches its data. Used SC Watch on its own before?
+**Copy in from another copy…** on its page brings that copy's data over.
 
 Started from here, a module runs without a window of its own and stops when SC All-In-One closes (SC Watch
 finishes its session first, as on Ctrl+C; on Windows that needs SC Watch 0.4.1 or newer). Tick
