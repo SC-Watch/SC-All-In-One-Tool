@@ -560,7 +560,10 @@ impl Proc {
     pub fn runs_from(&self, dir: &Path) -> bool {
         let Some(exe) = &self.exe else { return false };
         let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        // Windows lists a program by the path it was started with, which may
+        // have short names in it (`C:\Users\SOMEBO~1\...`).
         inside(exe, &dir, cfg!(windows))
+            || exe.canonicalize().is_ok_and(|exe| inside(&exe, &dir, cfg!(windows)))
     }
 
     fn is(&self, program: &str) -> bool {
