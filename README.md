@@ -116,7 +116,11 @@ stays one folder. Updating or removing a module never touches its data. Used SC 
 Started from here, a module runs without a window of its own and stops when SC All-In-One closes (SC Watch
 finishes its session first, as on Ctrl+C; on Windows that needs SC Watch 0.4.1 or newer). Tick
 **Start it when SC All-In-One opens** to have it running whenever the app is. An update stops a running
-module, swaps its files and starts it again.
+module, swaps its files and starts it again. The MFD is told which Star Citizen folders this app knows, so it
+finds its passphrase wherever the game is installed.
+
+To see whether the game or a module is running, the app reads the names in the system's list of programs. It
+never opens the game's process.
 
 SC Watch has the same mining overlay built in (turn on **Mining overlay** in SC Watch's own settings), so
 while SC Watch runs, started from here or anywhere else, the Mining overlay module is closed and cannot be

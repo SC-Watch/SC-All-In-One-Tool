@@ -90,6 +90,9 @@ pub struct Spec {
     /// way to ask it to stop on Windows, where a program without a console
     /// cannot be sent Ctrl+C.
     pub stop_file_env: Option<&'static str>,
+    /// The option that names a Star Citizen folder to it, for a module that
+    /// reads the game's profile. It is given [`Supervisor::game_folders`].
+    pub game_folder_arg: Option<&'static str>,
 }
 
 const SC_WATCH: Spec = Spec {
@@ -109,6 +112,7 @@ const SC_WATCH: Spec = Spec {
     handles_ctrl_c: true,
     // From sc-watch 0.4.1; an older one is ended after STOP_GRACE.
     stop_file_env: Some("SCW_STOP_FILE"),
+    game_folder_arg: None,
 };
 
 const MINING_OVERLAY: Spec = Spec {
@@ -127,6 +131,7 @@ const MINING_OVERLAY: Spec = Spec {
     user_data_folder: None,
     handles_ctrl_c: false,
     stop_file_env: None,
+    game_folder_arg: None,
 };
 
 // Built on CIG's Star Citizen SDK, under CIG's own licence: it is a program
@@ -150,6 +155,7 @@ const MFD: Spec = Spec {
     // It keeps nothing to save, so being ended is all the stopping it needs.
     handles_ctrl_c: false,
     stop_file_env: None,
+    game_folder_arg: Some("--game"),
 };
 
 impl ModuleId {
@@ -561,6 +567,11 @@ impl Proc {
         self.program == program
             || (self.exe.is_none() && self.program.len() == SHORT_NAME && program.starts_with(&self.program))
     }
+
+    /// Whether it is any module's program.
+    fn is_a_module(&self) -> bool {
+        ModuleId::ALL.iter().any(|m| m.spec().processes.iter().any(|n| self.is(n)))
+    }
 }
 
 /// Whether `path` is inside `dir`. Windows writes a folder made absolute as
@@ -592,13 +603,24 @@ pub struct Scan {
 
 impl Scan {
     /// Look now. Takes a few milliseconds, so the app does it off its own
-    /// thread.
+    /// thread. The programs are picked by name first, and only those are
+    /// looked at closer: no other process is opened (see [`crate::procs`]).
     pub fn now() -> Scan {
+        let ours: Vec<Pid> = crate::procs::named()
+            .into_iter()
+            .filter(|p| !p.thread)
+            .map(|p| Proc { pid: p.pid, program: program_name(&p.name), exe: None })
+            .filter(Proc::is_a_module)
+            .map(|p| Pid::from_u32(p.pid))
+            .collect();
+        if ours.is_empty() {
+            return Scan::default();
+        }
         let Ok(mut sys) = System::new() else {
             return Scan::default();
         };
         sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
+            ProcessesToUpdate::Some(&ours),
             true,
             // Programs, not each of their threads: a stop is asked once.
             ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet).without_tasks(),
@@ -614,7 +636,7 @@ impl Scan {
                 let program = program_name(&file.unwrap_or_else(|| p.name().to_string_lossy().into_owned()));
                 Proc { pid: pid.as_u32(), program, exe }
             })
-            .filter(|p| ModuleId::ALL.iter().any(|m| m.spec().processes.iter().any(|n| p.is(n))))
+            .filter(Proc::is_a_module)
             .collect();
         Scan { procs }
     }
@@ -656,6 +678,9 @@ pub struct Supervisor {
     stopping: HashMap<u32, (Instant, bool)>,
     /// How each module started from here last ended.
     ended: HashMap<ModuleId, String>,
+    /// The `StarCitizen` folders this app knows, for the modules that want
+    /// them ([`Spec::game_folder_arg`]).
+    pub game_folders: Vec<PathBuf>,
 }
 
 impl Supervisor {
@@ -666,6 +691,7 @@ impl Supervisor {
             children: HashMap::new(),
             stopping: HashMap::new(),
             ended: HashMap::new(),
+            game_folders: Vec::new(),
         }
     }
 
@@ -759,6 +785,11 @@ impl Supervisor {
             .with_context(|| format!("could not write {}", log_path.display()))?;
         let _ = writeln!(log, "Started by SC All-In-One at {}\n", crate::now_string());
         let mut cmd = Command::new(self.modules.program(id));
+        if let Some(option) = spec.game_folder_arg {
+            for folder in &self.game_folders {
+                cmd.arg(option).arg(folder);
+            }
+        }
         cmd.current_dir(&dir)
             .args(args)
             .env(spec.terminal_env, "1")

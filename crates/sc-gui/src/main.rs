@@ -160,6 +160,7 @@ impl App {
     /// Find installs again and keep the selected game version if it is still there.
     pub fn rescan(&mut self) {
         self.installs = ops::installs(&self.config);
+        self.mods.sup.game_folders = self.installs.clone();
         let current = self.channel.as_ref().map(|c| c.dir.clone());
         let chosen = match current {
             Some(dir) => self.all_channels().into_iter().find(|c| c.dir == dir),
