@@ -562,7 +562,7 @@ unsafe fn send(out: &[Output]) {
             }
             // Whole clicks only: many Windows programs, games included, act
             // only on full 120-unit steps and drop smaller ones.
-            Output::Wheel { clicks, .. } => wheel += clicks * crate::mapper::WHEEL_CLICK,
+            Output::Wheel { clicks } => wheel += clicks * crate::mapper::WHEEL_CLICK,
         }
     }
     if mx != 0 || my != 0 {

@@ -17,28 +17,36 @@ pub enum Output {
         dx: i32,
         dy: i32,
     },
-    /// Mouse wheel; positive scrolls up. `hi_res` is in 1/120ths of a click
-    /// (Linux's high-resolution wheel units), for programs that scroll
-    /// smoothly; `clicks` is how many whole clicks that completes, for
-    /// programs that only understand whole clicks (and on Windows, where
-    /// many programs drop anything smaller).
+    /// Mouse wheel, in whole clicks; positive scrolls up.
+    ///
+    /// Always whole clicks, never parts of one: games, and above all games
+    /// under Wine or Proton, take each wheel event as one click however
+    /// small it is (Wine's Wayland driver passes every event on as its own
+    /// wheel message), so a stream of part-clicks scrolls them many times
+    /// too fast. Held, a scroll mapping sends whole clicks evenly spaced in
+    /// time instead, as AntiMicroX, xboxdrv and DS4Windows do.
     Wheel {
-        hi_res: i32,
         clicks: i32,
     },
 }
 
-/// One wheel click in high-resolution units.
+/// One wheel click in Windows' and Linux's high-resolution wheel units.
 pub const WHEEL_CLICK: i32 = 120;
 
-/// A tap on a scroll mapping turns the wheel one click. Held longer than
-/// this, it scrolls smoothly at the profile's scroll speed.
+/// A tap on a scroll mapping turns the wheel one click. Held this long, it
+/// keeps scrolling at the profile's scroll speed, as a held key repeats.
 const WHEEL_DELAY: Duration = Duration::from_millis(200);
+
+/// After a stall (the computer busy, the program paused) a held scroll
+/// mapping catches up by at most this much scrolling at once.
+const WHEEL_CATCH_UP: Duration = Duration::from_millis(100);
 
 struct Held {
     action: Action,
-    /// When smooth scrolling starts, for wheel mappings.
+    /// When it starts repeating, for wheel mappings.
     wheel_from: Duration,
+    /// Repeat clicks sent so far, for wheel mappings.
+    wheel_sent: u64,
 }
 
 pub struct Mapper {
@@ -49,11 +57,8 @@ pub struct Mapper {
     hats: HashMap<(usize, u8), BTreeSet<Input>>,
     mouse_speed: f32,
     carry: (f32, f32),
+    /// Wheel clicks a second while a scroll mapping is held, at 100%.
     wheel_speed: f32,
-    /// Fraction of a high-resolution wheel unit not yet sent.
-    wheel_carry: f32,
-    /// High-resolution units sent that do not yet make a whole click.
-    wheel_part: i32,
     last_tick: Option<Duration>,
 }
 
@@ -73,8 +78,6 @@ impl Mapper {
             mouse_speed: profile.mouse_speed.max(0.0),
             carry: (0.0, 0.0),
             wheel_speed: profile.wheel_speed.max(0.0),
-            wheel_carry: 0.0,
-            wheel_part: 0,
             last_tick: None,
         }
     }
@@ -131,23 +134,16 @@ impl Mapper {
                 }
             }
             Action::Wheel { amount } => {
-                // A tap is always exactly one click, whatever is left over.
+                // A tap is always exactly one click.
                 let dir = wheel_percent(*amount).signum();
-                self.wheel_carry = 0.0;
-                self.wheel_part = 0;
-                out.push(Output::Wheel { hi_res: dir * WHEEL_CLICK, clicks: dir });
+                if dir != 0 {
+                    out.push(Output::Wheel { clicks: dir });
+                }
             }
             Action::Mouse { .. } => {}
         }
-        self.held.insert((stick, input), Held { action, wheel_from: now + WHEEL_DELAY });
+        self.held.insert((stick, input), Held { action, wheel_from: now + WHEEL_DELAY, wheel_sent: 0 });
         out
-    }
-
-    fn wheel_output(&mut self, hi_res: i32) -> Output {
-        self.wheel_part += hi_res;
-        let clicks = self.wheel_part / WHEEL_CLICK;
-        self.wheel_part -= clicks * WHEEL_CLICK;
-        Output::Wheel { hi_res, clicks }
     }
 
     fn release(&mut self, stick: usize, input: Input) -> Vec<Output> {
@@ -176,32 +172,35 @@ impl Mapper {
         let mut out = Vec::new();
 
         let (mut vx, mut vy) = (0.0f32, 0.0f32);
-        let mut wheel = 0.0f32; // high-resolution units to add
-        let mut wheel_held = false;
-        for held in self.held.values() {
+        let mut wheel = 0i64; // whole clicks to send
+        for held in self.held.values_mut() {
             match held.action {
                 Action::Mouse { dx, dy } => {
                     vx += dx as f32 / 100.0;
                     vy += dy as f32 / 100.0;
                 }
                 Action::Wheel { amount } => {
-                    wheel_held = true;
-                    let active = now.saturating_sub(last.max(held.wheel_from));
-                    let rate = self.wheel_speed * wheel_percent(amount) as f32 / 100.0 * WHEEL_CLICK as f32;
-                    wheel += rate * active.as_secs_f32();
+                    if now < held.wheel_from {
+                        continue;
+                    }
+                    // Clicks due since it started repeating: one at the
+                    // start, then one every 1/rate seconds.
+                    let pct = wheel_percent(amount);
+                    let rate = f64::from(self.wheel_speed) * f64::from(pct.unsigned_abs()) / 100.0;
+                    if rate <= 0.0 {
+                        continue;
+                    }
+                    let due = 1 + ((now - held.wheel_from).as_secs_f64() * rate) as u64;
+                    let catch_up = ((WHEEL_CATCH_UP.as_secs_f64() * rate).ceil() as u64).max(1);
+                    let clicks = due.saturating_sub(held.wheel_sent).min(catch_up);
+                    held.wheel_sent = due;
+                    wheel += clicks as i64 * i64::from(pct.signum());
                 }
                 Action::Keys { .. } => {}
             }
         }
-        if wheel_held {
-            self.wheel_carry += wheel;
-            let hi_res = self.wheel_carry.trunc();
-            self.wheel_carry -= hi_res;
-            if hi_res != 0.0 {
-                out.push(self.wheel_output(hi_res as i32));
-            }
-        } else {
-            self.wheel_carry = 0.0;
+        if wheel != 0 {
+            out.push(Output::Wheel { clicks: wheel.clamp(-1000, 1000) as i32 });
         }
         if vx != 0.0 || vy != 0.0 {
             let secs = dt.as_secs_f32();
@@ -312,49 +311,57 @@ mod tests {
         assert_eq!(m.tick(ms(35)), vec![]);
     }
 
-    /// Total (hi_res, clicks) sent while a wheel button is held for `hold`,
-    /// ticking every 8 ms as the platforms do.
-    fn scroll(m: &mut Mapper, button: u16, hold: u64) -> (i32, i32) {
-        let mut out = m.button(0, button, true, ms(0));
+    /// The wheel events sent while a wheel button is held for `hold` ms,
+    /// ticking every 8 ms as the platforms do: (when, clicks).
+    fn scroll_events(m: &mut Mapper, button: u16, hold: u64) -> Vec<(u64, i32)> {
+        let wheel = |t: u64, out: Vec<Output>| {
+            out.into_iter().filter_map(move |o| match o {
+                Output::Wheel { clicks } => Some((t, clicks)),
+                _ => None,
+            })
+        };
+        let mut events: Vec<(u64, i32)> = wheel(0, m.button(0, button, true, ms(0))).collect();
         m.tick(ms(0));
         for t in (8..=hold).step_by(8) {
-            out.extend(m.tick(ms(t)));
+            events.extend(wheel(t, m.tick(ms(t))));
         }
-        out.extend(m.button(0, button, false, ms(hold)));
-        out.iter().fold((0, 0), |(h, c), o| match o {
-            Output::Wheel { hi_res, clicks } => (h + hi_res, c + clicks),
-            _ => (h, c),
-        })
+        events.extend(wheel(hold, m.button(0, button, false, ms(hold))));
+        events
+    }
+
+    /// Total clicks sent while a wheel button is held for `hold` ms.
+    fn scroll(m: &mut Mapper, button: u16, hold: u64) -> i32 {
+        scroll_events(m, button, hold).iter().map(|(_, c)| c).sum()
     }
 
     #[test]
     fn a_tap_is_one_wheel_click() {
         let mut m = Mapper::new(&profile());
-        assert_eq!(m.button(0, 21, true, ms(0)), vec![Output::Wheel { hi_res: 120, clicks: 1 }]);
+        assert_eq!(m.button(0, 21, true, ms(0)), vec![Output::Wheel { clicks: 1 }]);
         m.tick(ms(0));
         assert_eq!(m.tick(ms(100)), vec![], "nothing more before the delay");
         m.button(0, 21, false, ms(150));
         assert_eq!(m.tick(ms(1000)), vec![]);
-        assert_eq!(scroll(&mut m, 21, 150), (120, 1));
+        assert_eq!(scroll(&mut m, 21, 150), 1);
     }
 
     #[test]
-    fn holding_scrolls_smoothly_at_the_set_speed() {
-        // 20 clicks a second (the default) for the 0.8 s after the delay,
-        // plus the first click: 17 clicks, sent as small steps.
+    fn holding_scrolls_whole_clicks_evenly_at_the_set_speed() {
+        // The tap's click, then from the delay on 20 clicks a second (the
+        // default): one at 200 ms and 16 in the 0.8 s after it.
         let mut m = Mapper::new(&profile());
-        let (hi_res, clicks) = scroll(&mut m, 21, 1000);
-        assert!((2030..=2040).contains(&hi_res), "{hi_res}");
-        assert!((16..=17).contains(&clicks), "{clicks}");
-
-        let mut m = Mapper::new(&profile());
-        m.button(0, 21, true, ms(0));
-        m.tick(ms(200));
-        let step = m.tick(ms(208));
-        assert!(
-            matches!(step[..], [Output::Wheel { hi_res: 18..=19, clicks: 0 }]),
-            "steps of a fraction of a click every tick: {step:?}"
-        );
+        let events = scroll_events(&mut m, 21, 1000);
+        assert_eq!(events.iter().map(|(_, c)| c).sum::<i32>(), 18, "{events:?}");
+        // One whole click per event - never parts of one, which games under
+        // Wine take as a click each - and evenly spaced: every 50 ms, give
+        // or take a tick.
+        assert!(events.iter().all(|(_, c)| *c == 1), "{events:?}");
+        assert_eq!(events[0].0, 0);
+        assert_eq!(events[1].0, 200, "the first repeat comes with the delay");
+        for pair in events[1..].windows(2) {
+            let gap = pair[1].0 - pair[0].0;
+            assert!((40..=56).contains(&gap), "{gap} ms between clicks: {events:?}");
+        }
     }
 
     #[test]
@@ -362,11 +369,34 @@ mod tests {
         let mut p = profile();
         p.wheel_speed = 40.0;
         let mut m = Mapper::new(&p);
-        let (_, clicks) = scroll(&mut m, 21, 1000);
-        assert!((32..=33).contains(&clicks), "twice as fast: {clicks}");
-        // Button 23 scrolls down at 50% of 40: one click, then 20 a second.
-        let (hi_res, clicks) = scroll(&mut m, 23, 1000);
-        assert!(hi_res < 0 && (-17..=-16).contains(&clicks), "{hi_res} {clicks}");
+        assert_eq!(scroll(&mut m, 21, 1000), 34, "twice as fast: 1 + 1 + 32");
+        // Button 23 scrolls down at 50% of 40: 20 a second.
+        assert_eq!(scroll(&mut m, 23, 1000), -18);
+        // The fastest setting: still one whole click per event.
+        p.wheel_speed = 60.0;
+        p.sticks[0]
+            .mappings
+            .push(Mapping { input: Input::Button { number: 30 }, action: Action::Wheel { amount: 100 } });
+        let mut m = Mapper::new(&p);
+        let events = scroll_events(&mut m, 30, 1000);
+        assert_eq!(events.iter().map(|(_, c)| c).sum::<i32>(), 1 + 1 + 48);
+        assert!(events.iter().all(|(_, c)| *c == 1), "{events:?}");
+    }
+
+    #[test]
+    fn a_stall_does_not_let_scrolling_run_away() {
+        // Ticks stop for 2 s while the button is held (the computer busy):
+        // it catches up with at most 0.1 s of scrolling, not 2 s at once.
+        let mut m = Mapper::new(&profile());
+        m.button(0, 21, true, ms(0));
+        m.tick(ms(0));
+        assert_eq!(m.tick(ms(208)), vec![Output::Wheel { clicks: 1 }]);
+        assert_eq!(m.tick(ms(2208)), vec![Output::Wheel { clicks: 2 }]);
+        assert_eq!(m.tick(ms(2216)), vec![]);
+        assert_eq!(m.tick(ms(2258)), vec![Output::Wheel { clicks: 1 }], "then on at the set speed");
+        // Let go: nothing more.
+        m.button(0, 21, false, ms(2260));
+        assert_eq!(m.tick(ms(2400)), vec![]);
     }
 
     #[test]

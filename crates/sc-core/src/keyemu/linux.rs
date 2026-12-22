@@ -274,9 +274,12 @@ fn send(ready: &mut Ready, out: &[Output]) -> std::io::Result<()> {
                 *rel.entry(REL_X).or_default() += dx;
                 *rel.entry(REL_Y).or_default() += dy;
             }
-            Output::Wheel { hi_res, clicks } => {
-                *rel.entry(REL_WHEEL_HI_RES).or_default() += hi_res;
+            // Whole clicks, as a notched wheel reports them: the click and
+            // its 120 high-resolution units together, so every program
+            // sees whole clicks whichever it reads.
+            Output::Wheel { clicks } => {
                 *rel.entry(REL_WHEEL).or_default() += clicks;
+                *rel.entry(REL_WHEEL_HI_RES).or_default() += clicks * crate::mapper::WHEEL_CLICK;
             }
         }
     }
