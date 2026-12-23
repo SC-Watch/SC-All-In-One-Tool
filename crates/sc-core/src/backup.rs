@@ -11,6 +11,16 @@ const KEEP: usize = 40;
 /// Copy whichever of the channel's settings files exist into a new
 /// timestamped folder, and return it.
 pub fn backup_channel(data: &DataDir, channel: &Channel, reason: &str) -> Result<PathBuf> {
+    backup_channel_with(data, channel, reason, &[])
+}
+
+/// [`backup_channel`], with other files of the game version copied in too.
+pub fn backup_channel_with(
+    data: &DataDir,
+    channel: &Channel,
+    reason: &str,
+    others: &[PathBuf],
+) -> Result<PathBuf> {
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S");
     let base = data.backups_dir();
     let label = format!(
@@ -25,10 +35,11 @@ pub fn backup_channel(data: &DataDir, channel: &Channel, reason: &str) -> Result
         n += 1;
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
-    for file in [channel.actionmaps(), channel.attributes(), channel.user_cfg()] {
+    let files = [channel.actionmaps(), channel.attributes(), channel.user_cfg()];
+    for file in files.iter().chain(others) {
         if file.exists() {
             let name = file.file_name().expect("has a name");
-            std::fs::copy(&file, dir.join(name))
+            std::fs::copy(file, dir.join(name))
                 .with_context(|| format!("could not back up {}", file.display()))?;
         }
     }

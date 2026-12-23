@@ -108,7 +108,9 @@ fn api_url() -> String {
 
 /// Whether a test server stands in for GitHub.
 fn testing() -> bool {
-    std::env::var_os(URL_OVERRIDE).is_some() || std::env::var_os(MODULE_URL_OVERRIDE).is_some()
+    [URL_OVERRIDE, MODULE_URL_OVERRIDE, crate::starstrings::URL_OVERRIDE]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some())
 }
 
 /// Only download from the repository's own releases (or from the test server
@@ -121,7 +123,7 @@ fn allowed_download(url: &str, repo: &str) -> bool {
 }
 
 /// The hex of a `sha256:<hex>` digest.
-fn sha256_digest(digest: &str) -> Option<String> {
+pub(crate) fn sha256_digest(digest: &str) -> Option<String> {
     let hex = digest.strip_prefix("sha256:")?.trim();
     (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
 }
@@ -163,6 +165,14 @@ fn parse_release(json: &str, current: &Version) -> Result<Option<Release>> {
 /// The latest published release at `url` (GitHub's `releases/latest` for
 /// `repo`). `None` when the project has published none yet.
 pub(crate) fn latest_release(url: &str, repo: &str) -> Result<Option<Release>> {
+    match get_api(url)? {
+        Some(json) => read_release(&json, repo),
+        None => Ok(None),
+    }
+}
+
+/// GitHub's answer at `url`, or `None` when there is no such release.
+pub(crate) fn get_api(url: &str) -> Result<Option<String>> {
     let mut resp = match agent().get(url).header("Accept", "application/vnd.github+json").call() {
         Ok(r) => r,
         // No published release yet: nothing to install or update to.
@@ -173,7 +183,7 @@ pub(crate) fn latest_release(url: &str, repo: &str) -> Result<Option<Release>> {
         Err(e) => return Err(anyhow::Error::new(e).context("could not reach GitHub to check for updates")),
     };
     let json = resp.body_mut().read_to_string().context("GitHub's answer was cut short")?;
-    read_release(&json, repo)
+    Ok(Some(json))
 }
 
 /// Ask GitHub whether there is a newer release.
@@ -196,7 +206,7 @@ pub fn program_names() -> [&'static str; 2] {
     if cfg!(windows) { ["sc-aio.exe", "sc-aio-cli.exe"] } else { ["sc-aio", "sc-aio-cli"] }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -208,7 +218,11 @@ fn listed_checksum(sums: &str, file: &str) -> Option<String> {
     })
 }
 
-fn get_bytes(url: &str, repo: &str, mut progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>> {
+pub(crate) fn get_bytes(
+    url: &str,
+    repo: &str,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>> {
     if !allowed_download(url, repo) {
         bail!("refusing to download from an unexpected address: {url}");
     }

@@ -8,6 +8,7 @@ mod keys_page;
 mod modules_ui;
 mod pages;
 mod picker;
+mod strings_ui;
 mod theme;
 mod update_ui;
 
@@ -33,6 +34,7 @@ pub enum Page {
     Launch,
     /// A module's own page.
     Module(ModuleId),
+    StarStrings,
     Settings,
 }
 
@@ -69,6 +71,7 @@ pub struct App {
     pub keys: keys_page::KeysState,
     pub updater: update_ui::Updater,
     pub mods: modules_ui::ModulesState,
+    pub strings: strings_ui::StringsState,
     /// A file or folder dialog that is open.
     picker: Option<picker::Pending>,
     ctx: egui::Context,
@@ -108,6 +111,7 @@ impl App {
 
         let (keys, keys_error) = keys_page::KeysState::load(&data);
         let mods = modules_ui::ModulesState::new(&cc.egui_ctx, &config);
+        let (strings, strings_error) = strings_ui::StringsState::new(&cc.egui_ctx, &data, &config);
         let mut app = App {
             data,
             config,
@@ -129,6 +133,7 @@ impl App {
             keys,
             updater: update_ui::Updater::default(),
             mods,
+            strings,
             picker: None,
             ctx: cc.egui_ctx.clone(),
             game_running,
@@ -136,7 +141,7 @@ impl App {
         };
         app.rescan();
         app.reload_profiles();
-        if let Some(e) = startup_error.or(config_error).or(keys_error) {
+        if let Some(e) = startup_error.or(config_error).or(keys_error).or(strings_error) {
             app.say(e, Tone::Bad);
         }
         if app.config.key_mapping_autostart && sc_core::keyemu::SUPPORTED {
@@ -218,6 +223,7 @@ impl App {
     fn housekeeping(&mut self, ctx: &egui::Context) {
         self.keys_housekeeping(ctx);
         self.modules_housekeeping(ctx);
+        self.strings_housekeeping(ctx);
         self.poll_picker();
         if let Some(t) = self.config_dirty {
             if t.elapsed() > Duration::from_millis(800) {
@@ -310,6 +316,7 @@ impl eframe::App for App {
                         Page::Launch => self.launch_page(ui),
                         Page::Keys => self.keys_page(ui),
                         Page::Module(id) => self.module_page(ui, id),
+                        Page::StarStrings => self.strings_page(ui),
                         Page::Settings => self.settings_page(ui),
                     }
                 });
@@ -318,6 +325,7 @@ impl eframe::App for App {
         self.dialogs(&ctx);
         self.keys_dialogs(&ctx);
         self.modules_dialogs(&ctx);
+        self.strings_dialogs(&ctx);
     }
 
     fn on_exit(&mut self) {
@@ -403,6 +411,7 @@ impl App {
                     (Page::Launch, "🚀", "Launch with", None),
                 ];
                 items.extend(self.module_nav_items());
+                items.extend(self.strings_nav_item());
                 items.push((Page::Settings, "⚙", "Settings", None));
                 for (page, icon, label, badge) in items {
                     if nav_item(ui, self.page == page, icon, label, badge) {

@@ -64,6 +64,23 @@ enum Command {
     /// `modules` beside this program.
     #[command(subcommand)]
     Module(ModuleCommand),
+    /// StarStrings: MrKraken's community text for the game, put into the
+    /// game version's own folder.
+    #[command(subcommand)]
+    Strings(StringsCommand),
+}
+
+#[derive(Subcommand)]
+enum StringsCommand {
+    /// Where it is installed, and whether a newer pack is out.
+    Status,
+    /// Install it into the game version, or update it to the newest pack.
+    /// A user.cfg choosing another language is changed to English; one
+    /// choosing none has the line added; with none at all, StarStrings' own
+    /// goes in.
+    Install,
+    /// Take it out of the game version and undo its user.cfg change.
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -188,6 +205,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Keys(cmd) => keys(&data, &config, cmd),
         Command::Update { check } => self_update(check),
         Command::Module(cmd) => module(cmd),
+        Command::Strings(cmd) => strings(&data, cmd, channel),
         Command::Launch => {
             let enabled = config.launch.iter().filter(|i| i.enabled).count();
             if enabled == 0 {
@@ -279,6 +297,127 @@ fn module(cmd: ModuleCommand) -> Result<()> {
             }
             let kept = mods.remove(id)?;
             println!("{id} was removed.{}", if kept { " Its data folder is kept." } else { "" });
+            Ok(())
+        }
+    }
+}
+
+fn strings(
+    data: &DataDir,
+    cmd: StringsCommand,
+    channel: impl Fn() -> Result<sc_core::install::Channel>,
+) -> Result<()> {
+    use sc_core::starstrings::{self, Health, Pack};
+    use sc_core::user_cfg::LanguageChange;
+    match cmd {
+        StringsCommand::Status => {
+            let records = starstrings::records(data)?;
+            let mut newest = BTreeMap::new();
+            for r in &records {
+                let latest = newest.entry(r.pack.name()).or_insert_with(|| starstrings::latest(r.pack));
+                let name =
+                    r.game_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let health = match starstrings::health(r) {
+                    Health::Good => "in place".to_string(),
+                    Health::Gone => "its text is gone, perhaps taken out by a game update".to_string(),
+                    Health::Replaced => "its global.ini was replaced since".to_string(),
+                    Health::LanguageOff(l) => {
+                        format!("user.cfg chooses {} now", l.as_deref().unwrap_or("no language"))
+                    }
+                };
+                let update = match latest {
+                    Ok(Some(n)) if n.id != r.id => format!("; a newer pack is out, from {}", n.label),
+                    Ok(Some(_)) => "; the newest pack".to_string(),
+                    Ok(None) => "; no pack is published just now".to_string(),
+                    Err(e) => format!("; could not check: {e:#}"),
+                };
+                println!("  {name:<8}pack from {} (installed {}): {health}{update}", r.label, r.installed);
+                println!("          {}", r.game_dir.display());
+            }
+            if let Ok(ch) = channel()
+                && !records.iter().any(|r| r.game_dir == ch.dir)
+            {
+                println!("StarStrings is not installed in {} ({}).", ch.name, ch.dir.display());
+                if Pack::for_channel(&ch.name).is_some() {
+                    println!(
+                        "Installing it {}.",
+                        match starstrings::cfg_plan(&ch) {
+                            LanguageChange::Already =>
+                                "leaves user.cfg as it is: it chooses English".to_string(),
+                            LanguageChange::Replaced { previous } =>
+                                format!("changes user.cfg's language from {previous} to English"),
+                            LanguageChange::Added => "adds g_language = english to user.cfg".to_string(),
+                            LanguageChange::Created => "puts StarStrings' own user.cfg in".to_string(),
+                        }
+                    );
+                }
+            }
+            Ok(())
+        }
+        StringsCommand::Install => {
+            let ch = channel()?;
+            let pack = Pack::for_channel(&ch.name).with_context(|| {
+                format!("StarStrings has text for LIVE and the PTU only, not {}", ch.name)
+            })?;
+            let release = starstrings::latest(pack)?.context(
+                "no StarStrings pack is published just now; MrKraken replaces it after each game patch, so try again in a few minutes",
+            )?;
+            if let Some(r) = starstrings::record(data, &ch)?
+                && r.id == release.id
+                && starstrings::health(&r) == Health::Good
+            {
+                println!("StarStrings in {} is the newest pack, from {}.", ch.name, r.label);
+                return Ok(());
+            }
+            println!("Downloading the StarStrings pack from {}...", release.label);
+            let zip = starstrings::download(&release, |_, _| {})?;
+            let out = starstrings::install(data, &ch, &release, &zip)?;
+            if !out.changed {
+                println!("StarStrings in {} was up to date already.", ch.name);
+                return Ok(());
+            }
+            println!("StarStrings is in {}.", ch.name);
+            for f in &out.record.files {
+                println!("  {}", f.path.display());
+            }
+            match &out.record.cfg {
+                _ if !out.cfg_changed => {}
+                LanguageChange::Replaced { previous } => {
+                    println!(
+                        "user.cfg chose {previous}; it chooses English now. Removing StarStrings puts {previous} back."
+                    )
+                }
+                LanguageChange::Added => println!("g_language = english was added to user.cfg."),
+                LanguageChange::Created => println!("There was no user.cfg, so StarStrings' own was put in."),
+                LanguageChange::Already => {}
+            }
+            if let Some(b) = out.backup {
+                println!("Backup of what it changed: {}", b.display());
+            }
+            if game::is_running() {
+                println!("Star Citizen is running: it shows the new text the next time it starts.");
+            }
+            Ok(())
+        }
+        StringsCommand::Remove => {
+            let ch = channel()?;
+            let out = starstrings::remove(data, &ch)?;
+            println!("StarStrings was removed from {}.", ch.name);
+            if let Some(lang) = out.language {
+                println!("user.cfg chooses {lang} again.");
+            }
+            if out.cfg_deleted {
+                println!("The user.cfg it made was deleted.");
+            }
+            for f in out.kept {
+                println!(
+                    "Left in place, since it was replaced after StarStrings put it there: {}",
+                    f.display()
+                );
+            }
+            if let Some(b) = out.backup {
+                println!("Backup of user.cfg before: {}", b.display());
+            }
             Ok(())
         }
     }

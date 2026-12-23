@@ -90,6 +90,10 @@ pub struct Config {
     pub modules: Vec<String>,
     /// Modules started when the app opens, by key.
     pub modules_autostart: Vec<String>,
+    /// StarStrings is turned on in Settings: it has its own page.
+    pub starstrings: bool,
+    /// Do not update StarStrings when the app opens.
+    pub starstrings_skip_auto_update: bool,
 }
 
 impl Config {

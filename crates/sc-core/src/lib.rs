@@ -24,6 +24,7 @@ pub mod modules;
 pub mod ops;
 pub mod procs;
 pub mod profiles;
+pub mod starstrings;
 pub mod update;
 pub mod user_cfg;
 

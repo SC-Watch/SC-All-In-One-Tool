@@ -448,6 +448,7 @@ impl App {
                 ui.label(weak(id.spec().summary).small());
                 ui.add_space(6.0);
             }
+            self.strings_settings_line(ui);
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(weak("Folder:"));

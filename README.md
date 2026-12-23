@@ -20,6 +20,9 @@ A small, free tool for Star Citizen pilots, for Windows and Linux. It does five 
 - **Modules.** Install, update and run the other SC-Watch tools from the same window: **SC Watch**, the
   **Mining overlay** and **SC Watch MFD**. Each gets its own page and lives in its own folder inside this one,
   with its own data.
+- **StarStrings.** Install and keep up to date [MrKraken's StarStrings](https://github.com/MrKraken/StarStrings),
+  community text for the game: contracts name the blueprints they can award, components show their size and
+  grade, and more.
 
 It works with any device the game sees: VKB, Virpil, Thrustmaster, Winwing, Logitech and the rest.
 
@@ -126,6 +129,36 @@ SC Watch has the same mining overlay built in (turn on **Mining overlay** in SC 
 while SC Watch runs, started from here or anywhere else, the Mining overlay module is closed and cannot be
 started.
 
+## StarStrings
+
+[StarStrings](https://github.com/MrKraken/StarStrings) is MrKraken's community text for the game: contracts
+name the blueprints they can award, the reputation they give and the ships to expect, components show their
+size and grade, mining names are shorter, and more. It is not made or endorsed by Cloud Imperium; use it at
+your own discretion.
+
+It is built in: turn it on under **Settings → Modules** and it gets its own page, which works on the game
+version picked at the top (LIVE gets MrKraken's LIVE pack, PTU and EPTU get his PTU pack). **Install** downloads
+the newest pack from his GitHub releases, checks it against GitHub's sha256 of it, and puts its
+`Data/Localization/english/global.ini` into the game version's folder. The game reads it when it starts.
+
+The game only uses that text when `user.cfg` chooses English, so installing also sees to that line:
+
+- If your `user.cfg` chooses another language (`g_language = german`), that line is changed to
+  `g_language = english`.
+- If it chooses none, `g_language = english` is added to the end.
+- If there is no `user.cfg`, StarStrings' own is copied in.
+
+Everything else in `user.cfg`, such as your telemetry passphrase, stays as it is, and `user.cfg` is backed up
+first (to `backups` in the data folder), as is any other `global.ini` that was there. **Remove** deletes the
+text and undoes the `user.cfg` change: your old language comes back, the added line is taken out, or the copied
+file is deleted.
+
+MrKraken puts out a new pack after each game patch, and with an older one new text can show blank. With
+**Update it when SC All-In-One opens** on, the app checks for a newer pack when it opens and installs it,
+once the game is not running. An update replaces only the text; it leaves `user.cfg` alone. The page also
+says when the text has gone from the game's folder, has been replaced by another pack, or when `user.cfg`
+chooses another language again.
+
 ## Updates
 
 When the app starts it asks GitHub whether there is a newer release (switch this off under **Settings →
@@ -156,6 +189,9 @@ sc-aio-cli update [--check]              update to the newest release, keeping y
 sc-aio-cli module list [--check]         the modules and what is installed
 sc-aio-cli module install sc-watch       install a module, or update it, keeping its data
 sc-aio-cli module remove mining-overlay  remove a module's programs; its data is kept
+sc-aio-cli strings status                where StarStrings is installed, and whether a newer pack is out
+sc-aio-cli strings install               install StarStrings, or update it to the newest pack
+sc-aio-cli strings remove                take StarStrings out and undo its user.cfg change
 ```
 
 Add `--channel PTU` to work on another game version, `--install <folder>` if the game is not found, and
