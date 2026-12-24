@@ -594,6 +594,15 @@ mod tests {
         }
     }
 
+    /// How many entries in `dir` have this name, in any case. On Linux a
+    /// `Data` can sit beside a `data`; on Windows they are one.
+    fn named(dir: &Path, name: &str) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().eq_ignore_ascii_case(name))
+            .count()
+    }
+
     /// A game folder with a LIVE version in it, and a data folder.
     fn setup(name: &str) -> (PathBuf, Channel, DataDir) {
         let root = std::env::temp_dir().join(format!("sc-aio-strings-{name}-{}", std::process::id()));
@@ -696,7 +705,7 @@ mod tests {
             b"r_DisplayInfo = 0\r\ng_language = english\r\nserver.game.telemetry.passphrase = Secret\r\n"
         );
         assert_eq!(std::fs::read(ch.dir.join("data/Localization/english/global.ini")).unwrap(), b"one");
-        assert!(!ch.dir.join("Data").exists(), "no second Data folder beside data");
+        assert_eq!(named(&ch.dir, "data"), 1, "no second Data folder beside data");
         let backup = out.backup.expect("user.cfg changed, so it was backed up");
         assert_eq!(std::fs::read(backup.join("user.cfg")).unwrap(), cfg);
 
@@ -723,12 +732,12 @@ mod tests {
         std::fs::write(&ini, b"someone else's pack").unwrap();
 
         let out = install(&data, &ch, &release("a"), &pack(b"one")).unwrap();
-        // The file keeps its name; no user.cfg beside USER.cfg.
+        // No second user.cfg beside USER.cfg.
         assert_eq!(
             std::fs::read(ch.dir.join("USER.cfg")).unwrap(),
             b"sys_maxfps = 144\ng_language = english\n"
         );
-        assert!(std::fs::read_dir(&ch.dir).unwrap().all(|e| e.unwrap().file_name() != "user.cfg"));
+        assert_eq!(named(&ch.dir, "user.cfg"), 1);
         assert_eq!(out.record.cfg, LanguageChange::Added);
         let backup = out.backup.unwrap();
         assert_eq!(std::fs::read(backup.join("global.ini")).unwrap(), b"someone else's pack");
