@@ -105,9 +105,11 @@ SC All-In-One can install and run the other SC-Watch tools for you:
 - **Mining overlay** ([sc-watch-mining-overlay](https://github.com/SC-Watch/sc-watch-mining-overlay)):
   IRIS's mining overlay on its own.
 - **SC Watch MFD** ([sc-watch-mfd](https://github.com/SC-Watch/sc-watch-mfd)): a multi-function display
-  for a second screen, from the game's own telemetry (Game Telemetry on in the game's options). It only
-  reads; it triggers nothing in the game, and keeps no data. It is built on CIG's Star Citizen SDK, which
-  has its own licence, so it is a program of its own and comes with that licence. An early prototype.
+  for a second screen, from the game's own telemetry (Game Telemetry on in the game's options). From
+  0.3.0 its CFG page has switches for the ship's settings, which need Game Telemetry Actions on as well:
+  each press sends the game that one action, and nothing else in it acts in the game. It keeps no data. It
+  is built on CIG's Star Citizen SDK, which has its own licence, so it is a program of its own and comes
+  with that licence. An early prototype.
 
 Turn one on under **Settings → Modules** and it gets its own page in the sidebar. There you install it from
 its own GitHub releases (each download is checked against GitHub's sha256 of it), update it, start and stop
