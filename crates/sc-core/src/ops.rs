@@ -8,7 +8,7 @@ use crate::backup::backup_channel;
 use crate::data::DataDir;
 use crate::fsutil::{TextFile, write_atomic};
 use crate::install::Channel;
-use crate::joysticks::{self, DeviceRow, FixPlan, JoystickSet};
+use crate::joysticks::{self, DeviceRow, FixPlan, JoystickSet, Repeat};
 use crate::profiles::Profile;
 use crate::user_cfg;
 use anyhow::{Context, Result, bail};
@@ -66,6 +66,9 @@ pub struct JoystickState {
     pub live: Option<ActionMaps>,
     pub set: Option<JoystickSet>,
     pub rows: Vec<DeviceRow>,
+    /// Devices the game lists more often than the remembered setup has them
+    /// (with no setup remembered: more than once).
+    pub repeats: Vec<Repeat>,
     /// Why the bindings file could not be read, if it could not.
     pub problem: Option<String>,
 }
@@ -89,10 +92,22 @@ pub fn joystick_state(data: &DataDir, channel: &Channel) -> JoystickState {
         Ok(set) => state.set = set,
         Err(e) => state.problem = Some(format!("{e:#}")),
     }
+    if let Some(live) = &state.live {
+        let remembered = state.set.iter().flat_map(|s| &s.devices).map(|d| &d.device);
+        state.repeats = joysticks::repeats(live, remembered);
+    }
     if let (Some(live), Some(set)) = (&state.live, &state.set) {
         state.rows = joysticks::analyse(live, set);
     }
     state
+}
+
+/// Why the game's numbers can't be used while it lists devices repeatedly.
+pub fn repeats_problem(repeats: &[Repeat]) -> String {
+    format!(
+        "the game listed {}. It saw the same device more than once, so the numbers in its file do not say where your devices are",
+        joysticks::describe_repeats(repeats)
+    )
 }
 
 /// Remember the joystick setup in the live bindings file as the right one.
@@ -126,6 +141,13 @@ pub fn fix_joysticks(
     let live = ActionMaps::parse(&file.text)?;
     let set = JoystickSet::load(&data.joystick_file(channel))?
         .context("no joystick setup is remembered for this game version yet")?;
+    let repeats = joysticks::repeats(&live, set.devices.iter().map(|d| &d.device));
+    if !repeats.is_empty() {
+        bail!(
+            "{}. Nothing was changed. Start the game with your devices plugged in, close it, then check again.",
+            repeats_problem(&repeats)
+        );
+    }
     let mut rows = joysticks::analyse(&live, &set);
     for row in &mut rows {
         if let Some(&n) = overrides.get(&row.device.key()) {
@@ -163,6 +185,9 @@ pub struct RestoreOutcome {
     pub backup: Option<PathBuf>,
     /// How the profile's bindings were renumbered to fit today's devices.
     pub controls: Option<FixPlan>,
+    /// Devices the game's current file lists repeatedly. Its numbers were
+    /// not used: the profile's bindings kept the profile's own numbers.
+    pub ignored_repeats: Vec<Repeat>,
     pub attributes: Option<MergeStats>,
     pub user_cfg: bool,
 }
@@ -190,10 +215,16 @@ pub fn restore_profile(
     if do_controls {
         let saved_file = TextFile::read(&profile.controls())?;
         let saved = ActionMaps::parse(&saved_file.text)?;
-        let live = match channel.actionmaps().exists() {
+        let mut live = match channel.actionmaps().exists() {
             true => Some(ActionMaps::parse(&TextFile::read(&channel.actionmaps())?.text)?),
             false => None,
         };
+        if let Some(l) = &live {
+            out.ignored_repeats = joysticks::repeats(l, saved.joysticks.iter().map(|j| &j.device));
+            if !out.ignored_repeats.is_empty() {
+                live = None;
+            }
+        }
         let rows = joysticks::rows_for_restore(&saved, live.as_ref());
         let plan = joysticks::plan(&rows, &saved);
         let (text, _) = renumber(&saved_file.text, &plan.renumber)?;
