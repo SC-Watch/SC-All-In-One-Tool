@@ -16,7 +16,7 @@ use crate::actionmaps::{ActionMaps, Renumber};
 use crate::device::DeviceId;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 /// Below this overlap a number's bindings are not taken to be a device's.
@@ -115,6 +115,52 @@ impl DeviceRow {
                 None => Status::Unclear,
             },
         }
+    }
+}
+
+/// A device the game lists more often than it should: one stick seen
+/// several times over. Under Wine the game has listed every device three
+/// times, used up its eight numbers on the copies and left a stick with no
+/// number at all. Its numbers then say nothing about where the sticks are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repeat {
+    pub device: DeviceId,
+    /// Every number the game gave it, in the file's order.
+    pub numbers: Vec<u32>,
+}
+
+/// Devices `live` lists more times than `expected` does (and more than
+/// once). Two identical sticks listed twice in both are not a repeat.
+pub fn repeats<'a>(live: &ActionMaps, expected: impl IntoIterator<Item = &'a DeviceId>) -> Vec<Repeat> {
+    let mut wanted: HashMap<String, usize> = HashMap::new();
+    for d in expected {
+        *wanted.entry(d.key()).or_default() += 1;
+    }
+    let mut listed: Vec<Repeat> = Vec::new();
+    for j in &live.joysticks {
+        let key = j.device.key();
+        match listed.iter_mut().find(|r| r.device.key() == key) {
+            Some(r) => r.numbers.push(j.instance),
+            None => listed.push(Repeat { device: j.device.clone(), numbers: vec![j.instance] }),
+        }
+    }
+    listed.retain(|r| r.numbers.len() > wanted.get(&r.device.key()).copied().unwrap_or(0).max(1));
+    listed
+}
+
+/// "VKBSim T-Rudder 3 times (js1, js2, js3) and ..."
+pub fn describe_repeats(repeats: &[Repeat]) -> String {
+    let parts: Vec<String> = repeats
+        .iter()
+        .map(|r| {
+            let numbers: Vec<String> = r.numbers.iter().map(|n| format!("js{n}")).collect();
+            format!("{} {} times ({})", r.device.name, r.numbers.len(), numbers.join(", "))
+        })
+        .collect();
+    match parts.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
     }
 }
 

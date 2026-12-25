@@ -576,6 +576,13 @@ fn status(data: &DataDir, config: &Config, ch: &sc_core::install::Channel) -> Re
         println!("{problem}");
         return Ok(());
     }
+    if !state.repeats.is_empty() {
+        println!("Warning: {}.", capitalise(&ops::repeats_problem(&state.repeats)));
+        println!("Start the game with your devices plugged in, then close it, before fixing or remembering.");
+        println!("Remember the setup only if you really have that many identical devices.");
+        println!("Restoring a profile now keeps the profile's own numbers.");
+        println!();
+    }
     let Some(set) = &state.set else {
         println!("No joystick setup remembered yet. While your bindings work, run:");
         println!("  sc-aio-cli remember");
@@ -668,6 +675,12 @@ fn profile(
             println!("Restored \"{}\" into {}.", p.meta.name, ch.name);
             if let Some(plan) = &out.controls {
                 println!("  Controls: restored");
+                if !out.ignored_repeats.is_empty() {
+                    println!(
+                        "    The game's file listed {}, so the profile's own numbers were kept",
+                        sc_core::joysticks::describe_repeats(&out.ignored_repeats)
+                    );
+                }
                 for (device, from, to) in &plan.moves {
                     println!(
                         "    {} was js{from} in the profile, is js{to} now: bindings moved",
@@ -691,5 +704,13 @@ fn profile(
             println!("Deleted \"{name}\".");
             Ok(())
         }
+    }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }

@@ -70,6 +70,11 @@ Devices that are not connected keep their bindings, moved out of the way if anot
 number. Two identical devices with the same name and hardware ID cannot be told apart and are left alone; give
 one of them its own ID in its maker's configuration tool (VKBDevCfg, VPC Configuration Tool, …).
 
+Sometimes the game lists one device several times over: under Wine it has listed every stick three times,
+used up its eight numbers on the copies and left a stick with no number. Its numbers then say nothing about
+where your devices are, so the Joysticks page shows a red warning, **Fix joysticks** changes nothing, and
+restoring a profile keeps the profile's own numbers. Restarting the computer and the game has cleared it.
+
 Every change is checked against the game running and backed up first. The newest 40 backups are kept in
 `data/backups`.
 
@@ -105,9 +110,11 @@ SC All-In-One can install and run the other SC-Watch tools for you:
 - **Mining overlay** ([sc-watch-mining-overlay](https://github.com/SC-Watch/sc-watch-mining-overlay)):
   IRIS's mining overlay on its own.
 - **SC Watch MFD** ([sc-watch-mfd](https://github.com/SC-Watch/sc-watch-mfd)): a multi-function display
-  for a second screen, from the game's own telemetry (Game Telemetry on in the game's options). It only
-  reads; it triggers nothing in the game, and keeps no data. It is built on CIG's Star Citizen SDK, which
-  has its own licence, so it is a program of its own and comes with that licence. An early prototype.
+  for a second screen, from the game's own telemetry (Game Telemetry on in the game's options). From
+  0.4.0 it has buttons for the ship's controls that change with what you are doing, and from 0.3.0 switches
+  for the ship's settings. They need Game Telemetry Actions on as well: each press sends the game that one
+  action, and nothing else in it acts in the game. It keeps no data. It is built on CIG's Star Citizen SDK,
+  which has its own licence, so it is a program of its own and comes with that licence. An early prototype.
 
 Turn one on under **Settings → Modules** and it gets its own page in the sidebar. There you install it from
 its own GitHub releases (each download is checked against GitHub's sha256 of it), update it, start and stop

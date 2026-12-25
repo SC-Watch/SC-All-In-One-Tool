@@ -402,7 +402,11 @@ impl App {
             .show(ui, |ui| {
                 ui.add_space(6.0);
                 let moved = self.moved_count();
-                let badge = (moved > 0).then(|| (moved.to_string(), AMBER));
+                let badge = match moved {
+                    _ if !self.joy.repeats.is_empty() => Some(("!".to_string(), RED)),
+                    0 => None,
+                    n => Some((n.to_string(), AMBER)),
+                };
                 let keys_badge = self.keys.is_on().then(|| ("ON".to_string(), GREEN));
                 let mut items = vec![
                     (Page::Joysticks, "🎮", "Joysticks", badge),
