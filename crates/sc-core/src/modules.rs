@@ -141,9 +141,11 @@ const MFD: Spec = Spec {
     key: "mfd",
     name: "SC Watch MFD",
     summary: "A multi-function display from Star Citizen's own telemetry: flight, ship, weapons, \
-              navigation and game data in a window for a second screen. Read-only: it triggers nothing \
-              in the game. Turn on Game Telemetry in the game's options; it reads the passphrase from \
-              your game profile and keeps no data. An early prototype, unofficial and not endorsed by \
+              navigation and game data in a window for a second screen. From 0.4.0 it has buttons for the \
+              ship's controls that change with what you are doing: each press sends the game that one \
+              action, and nothing else in it acts in the game. Turn on Game Telemetry in the game's \
+              options, and Game Telemetry Actions for the buttons; it reads the passphrase from your \
+              game profile and keeps no data. An early prototype, unofficial and not endorsed by \
               Cloud Imperium Games.",
     repo: "SC-Watch/sc-watch-mfd",
     program: "sc-watch-mfd",
