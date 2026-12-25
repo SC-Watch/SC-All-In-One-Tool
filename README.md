@@ -70,6 +70,11 @@ Devices that are not connected keep their bindings, moved out of the way if anot
 number. Two identical devices with the same name and hardware ID cannot be told apart and are left alone; give
 one of them its own ID in its maker's configuration tool (VKBDevCfg, VPC Configuration Tool, …).
 
+Sometimes the game lists one device several times over: under Wine it has listed every stick three times,
+used up its eight numbers on the copies and left a stick with no number. Its numbers then say nothing about
+where your devices are, so the Joysticks page shows a red warning, **Fix joysticks** changes nothing, and
+restoring a profile keeps the profile's own numbers. Restarting the computer and the game has cleared it.
+
 Every change is checked against the game running and backed up first. The newest 40 backups are kept in
 `data/backups`.
 
