@@ -108,8 +108,9 @@ SC All-In-One can install and run the other SC-Watch tools for you:
   for a second screen, from the game's own telemetry (Game Telemetry on in the game's options). From
   0.4.0 it has buttons for the ship's controls that change with what you are doing, and from 0.3.0 switches
   for the ship's settings. They need Game Telemetry Actions on as well: each press sends the game that one
-  action, and nothing else in it acts in the game. It keeps no data. It is built on CIG's Star Citizen SDK,
-  which has its own licence, so it is a program of its own and comes with that licence. An early prototype.
+  action, and nothing else in it acts in the game. From 0.5.0 its on-foot page also reads your gear and
+  injuries from the game's log (`Game.log`). It keeps no data. It is built on CIG's Star Citizen SDK, which
+  has its own licence, so it is a program of its own and comes with that licence. An early prototype.
 
 Turn one on under **Settings → Modules** and it gets its own page in the sidebar. There you install it from
 its own GitHub releases (each download is checked against GitHub's sha256 of it), update it, start and stop

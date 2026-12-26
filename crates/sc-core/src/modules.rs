@@ -145,8 +145,8 @@ const MFD: Spec = Spec {
               ship's controls that change with what you are doing: each press sends the game that one \
               action, and nothing else in it acts in the game. Turn on Game Telemetry in the game's \
               options, and Game Telemetry Actions for the buttons; it reads the passphrase from your \
-              game profile and keeps no data. An early prototype, unofficial and not endorsed by \
-              Cloud Imperium Games.",
+              game profile and, from 0.5.0, your gear and injuries from the game's log, and keeps no \
+              data. An early prototype, unofficial and not endorsed by Cloud Imperium Games.",
     repo: "SC-Watch/sc-watch-mfd",
     program: "sc-watch-mfd",
     processes: &["sc-watch-mfd"],
