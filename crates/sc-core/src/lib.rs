@@ -10,9 +10,12 @@ pub mod actionmaps;
 pub mod attributes;
 pub mod backup;
 pub mod data;
+#[cfg(target_os = "linux")]
+pub mod desktop;
 pub mod device;
 pub mod fsutil;
 pub mod game;
+pub mod icons;
 pub mod install;
 pub mod joysticks;
 pub mod keyemu;

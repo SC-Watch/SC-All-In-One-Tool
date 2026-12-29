@@ -7,6 +7,7 @@ use eframe::egui::{self, Align, Id, Layout, RichText, TextEdit, Ui, Vec2};
 use sc_core::attributes::Group;
 use sc_core::joysticks::{FixPlan, Status};
 use sc_core::launch::{self, LaunchItem};
+use sc_core::modules::Launched;
 use sc_core::{install, ops, profiles};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -75,6 +76,14 @@ fn banner(
             }
         });
     });
+}
+
+/// "A, B and C".
+fn listed(names: &[String]) -> String {
+    match names {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
 }
 
 fn expand_home(s: &str) -> PathBuf {
@@ -411,19 +420,14 @@ impl App {
             "Launch with",
             "Programs to start alongside the game, like TrackIR, JoyToKey or OBS.",
         );
-        let enabled = self.config.launch.iter().filter(|i| i.enabled).count();
+        let programs = self.config.launch.iter().filter(|i| i.enabled).count();
+        let enabled = programs + self.modules_to_launch().len();
         ui.horizontal(|ui| {
             let all = ui
                 .add_enabled_ui(enabled > 0, |ui| primary_button(ui, &format!("▶  Launch all ({enabled})")))
                 .inner;
             if all.clicked() {
-                let failed = launch::launch_all(&self.config.launch);
-                if failed.is_empty() {
-                    self.say(format!("Started {enabled} program(s)."), Tone::Good);
-                } else {
-                    let names: Vec<String> = failed.iter().map(|(n, e)| format!("{n}: {e}")).collect();
-                    self.say(format!("Some did not start. {}", names.join("; ")), Tone::Bad);
-                }
+                self.launch_everything();
             }
             if button(ui, "Add program…").clicked() {
                 self.pick(Purpose::AddProgram, "Choose a program to launch", Kind::File(None));
@@ -445,6 +449,7 @@ impl App {
             "Programs, scripts and links work. For the game itself, add your Lutris or Steam link, or the LUG helper's launch script."
         }).small());
         ui.add_space(12.0);
+        self.launch_modules_card(ui);
 
         let mut remove = None;
         let mut start = None;
@@ -453,8 +458,9 @@ impl App {
         for (i, item) in self.config.launch.iter_mut().enumerate() {
             card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    changed |=
-                        ui.checkbox(&mut item.enabled, "").on_hover_text("Include in Launch all").changed();
+                    changed |= toggle(ui, &mut item.enabled, &format!("Start {} with Launch all", item.name))
+                        .on_hover_text("Start it with Launch all")
+                        .changed();
                     changed |= ui
                         .add(
                             TextEdit::singleline(&mut item.name)
@@ -519,8 +525,48 @@ impl App {
             self.save_config();
         }
         if self.config.launch.is_empty() {
-            ui.label(weak("Nothing added yet."));
+            ui.label(weak("No programs added yet."));
         }
+    }
+
+    /// "Launch all": the programs ticked, and the modules turned on for it.
+    fn launch_everything(&mut self) {
+        let mut started = Vec::new();
+        let mut failed = Vec::new();
+        for item in self.config.launch.iter().filter(|i| i.enabled) {
+            match launch::launch(item) {
+                Ok(()) => started.push(item.name.clone()),
+                Err(e) => failed.push(format!("{}: {e:#}", item.name)),
+            }
+        }
+        let mut notes = Vec::new();
+        let mut running = Vec::new();
+        for id in self.modules_to_launch() {
+            match self.launch_module(id) {
+                Launched::Started => started.push(id.name().to_string()),
+                Launched::AlreadyRunning => running.push(id.name().to_string()),
+                Launched::LeftOut => notes.push(format!(
+                    "The {id} was left out: SC Watch is running, and it has the same overlay."
+                )),
+                Launched::Failed(e) => failed.push(format!("{id}: {e}")),
+            }
+        }
+        if !running.is_empty() {
+            let were = if running.len() == 1 { "was" } else { "were" };
+            notes.insert(0, format!("{} {were} already running.", listed(&running)));
+        }
+        if !started.is_empty() {
+            notes.insert(0, format!("Started {}.", listed(&started)));
+        }
+        let tone = match (failed.is_empty(), started.is_empty()) {
+            (false, _) => Tone::Bad,
+            (true, false) => Tone::Good,
+            (true, true) => Tone::Info,
+        };
+        if !failed.is_empty() {
+            notes.push(format!("Not started: {}", failed.join("; ")));
+        }
+        self.say(notes.join(" "), tone);
     }
 
     // ---------------------------------------------------------------- Settings
@@ -607,6 +653,9 @@ impl App {
             }));
             ui.label(weak("Backups of the game's files are made before every change; the newest 40 are kept in the backups folder."));
         });
+
+        #[cfg(target_os = "linux")]
+        self.desktop_card(ui);
 
         ui.add_space(16.0);
         self.modules_card(ui);

@@ -3,12 +3,12 @@
 //!
 //! Each lives in `modules/<key>/` beside the program, unpacked from its own
 //! project's release package, so the tool stays one folder: a module's
-//! `data` folder sits in its own folder (those that keep data keep it beside
-//! their program; the MFD keeps none). Installing and updating use the same steps as this program's
-//! own updater: the package is checked against GitHub's sha256 of it,
-//! unpacked into a staging folder and swapped in, and `data` and the user's
-//! `portable.txt` choice are never touched. A small `sc-aio-module.toml`
-//! records which release is installed and its files.
+//! `data` folder sits in its own folder (the MFD's is in the user's own data
+//! folder: [`Data`]). Installing and updating use the same steps as this
+//! program's own updater: the package is checked against GitHub's sha256 of
+//! it, unpacked into a staging folder and swapped in, and `data` and the
+//! user's `portable.txt` choice are never touched. A small
+//! `sc-aio-module.toml` records which release is installed and its files.
 //!
 //! Started from here, a module runs without a terminal or console window of
 //! its own; what it prints goes to `sc-aio-output.log` in its folder, which
@@ -55,6 +55,19 @@ pub enum ModuleId {
     Mfd,
 }
 
+/// Where a module keeps its settings and everything else of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Data {
+    /// In `data` beside its program.
+    Beside,
+    /// In `data` beside its program while `portable.txt` is there, else in
+    /// this folder under the user's own data folder.
+    BesideIfPortable(&'static str),
+    /// Always in this folder under the user's own data folder, so every copy
+    /// of it uses the same.
+    Shared(&'static str),
+}
+
 /// What the tool knows about one module.
 #[derive(Debug)]
 pub struct Spec {
@@ -73,15 +86,13 @@ pub struct Spec {
     /// Set when it is started from here: it then never opens a terminal
     /// window for itself on Linux.
     pub terminal_env: &'static str,
-    /// Whether it keeps settings or anything else of its own. One that keeps
-    /// nothing has no data folder to show, copy in or keep.
-    pub keeps_data: bool,
-    /// Files only its data folder has, to recognise one when importing.
+    pub data: Data,
+    /// Files only its data folder has, to recognise one when importing. None
+    /// where every copy uses the same data: there is nothing to import.
     pub data_markers: &'static [&'static str],
-    /// Whether it keeps its data beside the program only while
-    /// `portable.txt` is there; else in this folder under the user's own
-    /// data folder. `None`: always beside the program.
-    pub user_data_folder: Option<&'static str>,
+    /// Whether the user may have put files of their own beside its program.
+    /// Removing it then takes only what came with it.
+    pub users_files_beside: bool,
     /// Whether it finishes its work on Ctrl+C (SC Watch closes its session
     /// cleanly). One that does not is simply ended.
     pub handles_ctrl_c: bool,
@@ -95,6 +106,14 @@ pub struct Spec {
     pub game_folder_arg: Option<&'static str>,
 }
 
+impl Spec {
+    /// Whether every copy of it uses the same data, so there is none of
+    /// another copy to bring over.
+    pub fn shares_data(&self) -> bool {
+        matches!(self.data, Data::Shared(_))
+    }
+}
+
 const SC_WATCH: Spec = Spec {
     id: ModuleId::ScWatch,
     key: "sc-watch",
@@ -106,9 +125,9 @@ const SC_WATCH: Spec = Spec {
     program: "sc-watch",
     processes: &["sc-watch", "sc-watch-watcher"],
     terminal_env: "SCW_IN_TERMINAL",
-    keeps_data: true,
+    data: Data::BesideIfPortable("sc-watch"),
     data_markers: &["sc-watch.db", "settings.json"],
-    user_data_folder: Some("sc-watch"),
+    users_files_beside: false,
     handles_ctrl_c: true,
     // From sc-watch 0.4.1; an older one is ended after STOP_GRACE.
     stop_file_env: Some("SCW_STOP_FILE"),
@@ -126,9 +145,9 @@ const MINING_OVERLAY: Spec = Spec {
     program: "sc-mining-overlay",
     processes: &["sc-mining-overlay"],
     terminal_env: "SCMO_IN_TERMINAL",
-    keeps_data: true,
+    data: Data::Beside,
     data_markers: &["settings.txt"],
-    user_data_folder: None,
+    users_files_beside: false,
     handles_ctrl_c: false,
     stop_file_env: None,
     game_folder_arg: None,
@@ -140,21 +159,26 @@ const MFD: Spec = Spec {
     id: ModuleId::Mfd,
     key: "mfd",
     name: "SC Watch MFD",
-    summary: "A multi-function display from Star Citizen's own telemetry: flight, ship, weapons, \
-              navigation and game data in a window for a second screen. From 0.4.0 it has buttons for the \
-              ship's controls that change with what you are doing: each press sends the game that one \
-              action, and nothing else in it acts in the game. Turn on Game Telemetry in the game's \
-              options, and Game Telemetry Actions for the buttons; it reads the passphrase from your \
-              game profile and, from 0.5.0, your gear and injuries from the game's log, and keeps no \
-              data. An early prototype, unofficial and not endorsed by Cloud Imperium Games.",
+    summary: "A multi-function display for a second screen or a touchscreen, from Star Citizen's own \
+              telemetry: your ship with buttons for its controls, navigation, your character, mining, \
+              blueprints and where things are sold. Each press sends the game that one action, and \
+              nothing else in it acts in the game. Turn on Game Telemetry in the game's options, and Game \
+              Telemetry Actions for the buttons. It reads the passphrase from your game profile, and your \
+              gear, injuries and blueprints from the game's log. Only its SHOPS page goes online, to \
+              finder.cstone.space. An early prototype, unofficial and not endorsed by Cloud Imperium \
+              Games.",
     repo: "SC-Watch/sc-watch-mfd",
     program: "sc-watch-mfd",
     processes: &["sc-watch-mfd"],
     terminal_env: "SCMFD_IN_TERMINAL",
-    keeps_data: false,
+    // Your lasers, targets, hold, refinery jobs and hunts, and what the shop
+    // finder answered.
+    data: Data::Shared("sc-watch-mfd"),
     data_markers: &[],
-    user_data_folder: None,
-    // It keeps nothing to save, so being ended is all the stopping it needs.
+    // Ship models, in a `ships` folder or loose.
+    users_files_beside: true,
+    // It saves each change as it is made, so being ended is all the stopping
+    // it needs.
     handles_ctrl_c: false,
     stop_file_env: None,
     game_folder_arg: Some("--game"),
@@ -283,10 +307,11 @@ impl Modules {
     /// Where the module keeps its data, as the module itself works it out.
     pub fn data_dir(&self, id: ModuleId) -> PathBuf {
         let dir = self.dir(id);
-        match id.spec().user_data_folder {
-            Some(name) if !dir.join(crate::data::PORTABLE_MARKER).exists() => {
-                dirs::data_local_dir().unwrap_or_else(|| dir.clone()).join(name)
+        match id.spec().data {
+            Data::BesideIfPortable(name) if !dir.join(crate::data::PORTABLE_MARKER).exists() => {
+                dirs::data_local_dir().unwrap_or(dir).join(name)
             }
+            Data::Shared(name) => dirs::data_dir().unwrap_or(dir).join(name),
             _ => dir.join("data"),
         }
     }
@@ -403,10 +428,15 @@ impl Modules {
 
     /// Remove a module's programs. Its `data` folder (and any data kept
     /// aside by an import) stays, so installing it again carries on where it
-    /// was. Returns whether any data was kept.
+    /// was, and so do files of the user's own beside it
+    /// ([`Spec::users_files_beside`]). Returns whether any data was kept.
     pub fn remove(&self, id: ModuleId) -> Result<bool> {
         self.ensure_stopped(id)?;
         let dir = self.dir(id);
+        if id.spec().users_files_beside {
+            self.remove_its_files(id)?;
+            return Ok(self.data_dir(id).exists());
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return Ok(false);
         };
@@ -428,13 +458,33 @@ impl Modules {
         Ok(kept)
     }
 
+    /// Remove what came with a module or was put in its folder from here,
+    /// then the folders left empty.
+    fn remove_its_files(&self, id: ModuleId) -> Result<()> {
+        let dir = self.dir(id);
+        let program = exe_name(id.spec().program);
+        let recorded = self.installed(id).unwrap_or_default().files;
+        let own = [&program, MANIFEST, OUTPUT_LOG, STOP_FILE].map(str::to_string);
+        for file in recorded.iter().chain(&own).filter_map(|f| safe_relative(f)) {
+            let path = dir.join(&file);
+            if std::fs::symlink_metadata(&path).is_ok() {
+                std::fs::remove_file(&path)
+                    .with_context(|| format!("could not remove {}", path.display()))?;
+            }
+            for folder in file.ancestors().skip(1) {
+                let _ = std::fs::remove_dir(dir.join(folder));
+            }
+        }
+        Ok(())
+    }
+
     /// Copy the data of another copy of the module (its folder, or its data
     /// folder itself) into this one's data folder. Data already there is kept
     /// aside beside it as `data-before-import-<time>`, which is returned.
     pub fn import_data(&self, id: ModuleId, from: &Path) -> Result<Option<PathBuf>> {
         let spec = id.spec();
-        if !spec.keeps_data {
-            bail!("{} keeps no data, so there is none to copy in", spec.name);
+        if spec.shares_data() {
+            bail!("every copy of {} uses the same data, so there is none to copy in", spec.name);
         }
         if Scan::now().running(id) {
             bail!(
@@ -673,6 +723,16 @@ pub enum State {
     Stopping,
 }
 
+/// What came of starting a module with "Launch all".
+#[derive(Clone, Debug, PartialEq)]
+pub enum Launched {
+    Started,
+    AlreadyRunning,
+    /// The Mining overlay, while SC Watch runs.
+    LeftOut,
+    Failed(String),
+}
+
 /// Starts and stops the modules and keeps the rule that the Mining overlay
 /// does not run alongside SC Watch.
 pub struct Supervisor {
@@ -769,8 +829,10 @@ impl Supervisor {
         if !self.modules.program(id).is_file() {
             bail!("{} is not installed", id.name());
         }
-        if self.running(id) {
-            bail!("{} is already running", id.name());
+        match self.state(id) {
+            State::Stopped => {}
+            State::Running { .. } => bail!("{} is already running", id.name()),
+            State::Stopping => bail!("{} is still stopping", id.name()),
         }
         if id == ModuleId::MiningOverlay && self.running(ModuleId::ScWatch) {
             bail!(
@@ -817,6 +879,21 @@ impl Supervisor {
         self.ended.remove(&id);
         self.children.insert(id, child);
         Ok(())
+    }
+
+    /// Start a module as part of "Launch all": one that runs already is left
+    /// as it is, and the Mining overlay stays out while SC Watch runs.
+    pub fn launch(&mut self, id: ModuleId) -> Launched {
+        if matches!(self.state(id), State::Running { .. }) {
+            return Launched::AlreadyRunning;
+        }
+        if id == ModuleId::MiningOverlay && self.running(ModuleId::ScWatch) {
+            return Launched::LeftOut;
+        }
+        match self.start(id, &[]) {
+            Ok(()) => Launched::Started,
+            Err(e) => Launched::Failed(format!("{e:#}")),
+        }
     }
 
     /// Ask the module to stop, wherever it was started from. It gets a few
@@ -981,13 +1058,69 @@ mod tests {
     fn data_is_known_for_each_module() {
         for id in ModuleId::ALL {
             let spec = id.spec();
-            assert_eq!(spec.keeps_data, !spec.data_markers.is_empty(), "{id}");
-            assert!(spec.keeps_data || spec.user_data_folder.is_none(), "{id}");
+            assert_eq!(spec.shares_data(), spec.data_markers.is_empty(), "{id}");
         }
         let tmp = tempfile::tempdir().unwrap();
         let modules = Modules::at(tmp.path().join("modules"));
         let why = modules.import_data(ModuleId::Mfd, tmp.path()).unwrap_err().to_string();
-        assert!(why.contains("keeps no data"), "{why}");
+        assert!(why.contains("uses the same data"), "{why}");
+        // The MFD looks in the user's data folder, portable or not.
+        let data = modules.data_dir(ModuleId::Mfd);
+        assert_eq!(data, dirs::data_dir().unwrap().join("sc-watch-mfd"));
+    }
+
+    #[test]
+    fn removing_the_mfd_leaves_the_users_ship_models() {
+        let tmp = tempfile::tempdir().unwrap();
+        let modules = Modules::at(tmp.path());
+        let dir = modules.dir(ModuleId::Mfd);
+        for f in ["licenses/a.html", "Ships/hornet.glb", "loose.glb", "README.md", OUTPUT_LOG] {
+            let path = dir.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let program = modules.program(ModuleId::Mfd);
+        std::fs::write(&program, "x").unwrap();
+        let files = ["licenses/a.html", "README.md", "../outside"].map(str::to_string).to_vec();
+        let installed = Installed { tag: "v0.8.0".into(), files, ..Default::default() };
+        std::fs::write(modules.manifest(ModuleId::Mfd), toml::to_string(&installed).unwrap()).unwrap();
+        std::fs::write(tmp.path().join("outside"), "x").unwrap();
+        modules.remove(ModuleId::Mfd).unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["Ships", "loose.glb"]);
+        assert!(dir.join("Ships/hornet.glb").exists() && tmp.path().join("outside").exists());
+
+        // With none of the user's files, the folder goes.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&program, "x").unwrap();
+        modules.remove(ModuleId::Mfd).unwrap();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn launch_all_leaves_running_modules_and_the_overlay_rule_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let modules = Modules::at(tmp.path());
+        for id in ModuleId::ALL {
+            std::fs::create_dir_all(modules.dir(id)).unwrap();
+            std::fs::write(modules.program(id), b"").unwrap();
+        }
+        let mut sup = Supervisor::new(modules);
+        let watch = Proc { pid: u32::MAX - 1, program: "sc-watch".into(), exe: None };
+        sup.set_scan(Scan::from_procs(vec![watch]));
+        assert_eq!(sup.launch(ModuleId::ScWatch), Launched::AlreadyRunning);
+        assert_eq!(sup.launch(ModuleId::MiningOverlay), Launched::LeftOut);
+        // An empty file is no program.
+        assert!(matches!(sup.launch(ModuleId::Mfd), Launched::Failed(_)));
+        sup.stop(ModuleId::ScWatch);
+        assert_eq!(sup.launch(ModuleId::MiningOverlay), Launched::LeftOut, "not gone yet");
+        let why = sup.can_start(ModuleId::ScWatch).unwrap_err().to_string();
+        assert!(why.contains("still stopping"), "{why}");
     }
 
     #[test]

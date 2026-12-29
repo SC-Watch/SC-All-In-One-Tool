@@ -4,6 +4,8 @@
 //! SC All-In-One: save and restore Star Citizen settings profiles, keep
 //! joystick bindings on the right devices, and start companion apps.
 
+#[cfg(target_os = "linux")]
+mod desktop_ui;
 mod keys_page;
 mod modules_ui;
 mod pages;
@@ -72,6 +74,9 @@ pub struct App {
     pub updater: update_ui::Updater,
     pub mods: modules_ui::ModulesState,
     pub strings: strings_ui::StringsState,
+    #[cfg(target_os = "linux")]
+    pub desktop: desktop_ui::DesktopState,
+    pub icons: Icons,
     /// A file or folder dialog that is open.
     picker: Option<picker::Pending>,
     ctx: egui::Context,
@@ -131,6 +136,9 @@ impl App {
             add_path: String::new(),
             config_dirty: None,
             keys,
+            #[cfg(target_os = "linux")]
+            desktop: desktop_ui::DesktopState::new(&mods.sup.modules),
+            icons: Icons::load(&cc.egui_ctx),
             updater: update_ui::Updater::default(),
             mods,
             strings,
@@ -141,6 +149,8 @@ impl App {
         };
         app.rescan();
         app.reload_profiles();
+        #[cfg(target_os = "linux")]
+        app.refresh_desktop();
         if let Some(e) = startup_error.or(config_error).or(keys_error).or(strings_error) {
             app.say(e, Tone::Bad);
         }
@@ -347,7 +357,7 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("◆").color(ACCENT).size(18.0));
+                    icon_image(ui, self.icons.app(), 28.0);
                     ui.label(RichText::new("SC All-In-One").family(bold()).size(17.0));
                     ui.add_space(16.0);
                     let channels = self.all_channels();
@@ -467,10 +477,14 @@ impl App {
 }
 
 fn main() -> eframe::Result {
+    // For Windows and X11. On Wayland the window's icon comes from the app
+    // menu's entry for this app id: see `sc_core::desktop`.
+    let icon = eframe::icon_data::from_png_bytes(sc_core::icons::APP.png).expect("our own picture");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("SC All-In-One")
             .with_app_id("sc-aio")
+            .with_icon(icon)
             .with_inner_size([1100.0, 700.0])
             .with_min_inner_size([820.0, 520.0]),
         ..Default::default()

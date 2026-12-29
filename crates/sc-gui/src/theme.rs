@@ -2,8 +2,10 @@
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
-    RichText, Sense, Stroke, TextStyle, Ui, Vec2,
+    RichText, Sense, Stroke, TextStyle, TextureHandle, TextureId, Ui, Vec2,
 };
+use sc_core::icons::{self, Icon};
+use sc_core::modules::ModuleId;
 use std::sync::Arc;
 
 pub const BG: Color32 = Color32::from_rgb(10, 13, 18);
@@ -78,6 +80,65 @@ pub fn install(ctx: &egui::Context) {
         v.widgets.active.weak_bg_fill = Color32::from_rgb(44, 56, 74);
         v.widgets.active.bg_fill = Color32::from_rgb(44, 56, 74);
     });
+}
+
+/// The programs' icons, ready to draw.
+pub struct Icons {
+    app: TextureHandle,
+    modules: Vec<(ModuleId, TextureHandle)>,
+}
+
+impl Icons {
+    pub fn load(ctx: &egui::Context) -> Self {
+        let texture = |icon: &Icon| {
+            let data = eframe::icon_data::from_png_bytes(icon.png).expect("our own picture");
+            let size = [data.width as usize, data.height as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, &data.rgba);
+            // Drawn much smaller than it is.
+            let options = egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+            ctx.load_texture(icon.name, image, options)
+        };
+        Icons {
+            app: texture(&icons::APP),
+            modules: ModuleId::ALL.map(|id| (id, texture(icons::module(id)))).to_vec(),
+        }
+    }
+
+    pub fn app(&self) -> TextureId {
+        self.app.id()
+    }
+    pub fn module(&self, id: ModuleId) -> TextureId {
+        self.modules.iter().find(|(m, _)| *m == id).map_or(self.app.id(), |(_, t)| t.id())
+    }
+}
+
+pub fn icon_image(ui: &mut Ui, icon: TextureId, size: f32) {
+    ui.add(egui::Image::new((icon, Vec2::splat(size))));
+}
+
+/// A switch. `label` names it for screen readers; draw the label beside it.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(42.0, 30.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *on, label));
+    let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let body = egui::Rect::from_center_size(rect.center(), Vec2::new(40.0, 22.0));
+    let idle = ui.style().interact(&resp);
+    let fill = idle.bg_fill.lerp_to_gamma(ACCENT, how_on);
+    let stroke = if resp.hovered() || resp.has_focus() {
+        Stroke::new(1.0, ACCENT)
+    } else {
+        Stroke::new(1.0, idle.bg_stroke.color.lerp_to_gamma(ACCENT, how_on))
+    };
+    let p = ui.painter();
+    p.rect(body, CornerRadius::same(11), fill, stroke, egui::StrokeKind::Inside);
+    let x = egui::lerp((body.left() + 11.0)..=(body.right() - 11.0), how_on);
+    p.circle_filled(egui::pos2(x, body.center().y), 7.0, WEAK.lerp_to_gamma(ON_ACCENT, how_on));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A rounded panel the width of the page.

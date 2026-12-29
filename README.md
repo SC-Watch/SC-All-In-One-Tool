@@ -16,7 +16,8 @@ A small, free tool for Star Citizen pilots, for Windows and Linux. It does five 
 - **Key mapping.** Make stick buttons hold keys or move the mouse, like JoyToKey, so you need one program
   fewer. Mostly used to hold a modifier such as Right Ctrl from a stick button, for bindings like
   `js3_rctrl+button21`. Import your JoyToKey profiles to start from your existing setup.
-- **Launch with.** Start TrackIR, JoyToKey, OBS, the RSI Launcher or anything else together, with one click.
+- **Launch with.** Start TrackIR, JoyToKey, OBS, the RSI Launcher, the modules below or anything else
+  together, with one click.
 - **Modules.** Install, update and run the other SC-Watch tools from the same window: **SC Watch**, the
   **Mining overlay** and **SC Watch MFD**. Each gets its own page and lives in its own folder inside this one,
   with its own data.
@@ -36,6 +37,9 @@ Nothing to install. Download the latest release, unpack it anywhere, and run it:
 - **Windows:** `sc-aio-<version>-windows-x86_64.zip`, then run `sc-aio.exe`.
 - **Linux:** `sc-aio-<version>-linux-x86_64.tar.gz`, then run `./sc-aio`. Works as-is on Bazzite and other
   immutable distros; nothing is installed. An AppImage is planned.
+
+On Linux, **Settings → App menu and desktop icon** puts it in the app menu, on the desktop, or both: see
+[below](#app-menu-and-desktop-icon-linux).
 
 Everything the tool saves (settings, profiles, remembered joysticks and backups) goes in a `data` folder
 next to it, so the whole tool is one folder you can move or copy. Delete `portable.txt` to keep that data in
@@ -105,23 +109,27 @@ SC All-In-One can install and run the other SC-Watch tools for you:
 - **Mining overlay** ([sc-watch-mining-overlay](https://github.com/SC-Watch/sc-watch-mining-overlay)):
   IRIS's mining overlay on its own.
 - **SC Watch MFD** ([sc-watch-mfd](https://github.com/SC-Watch/sc-watch-mfd)): a multi-function display
-  for a second screen, from the game's own telemetry (Game Telemetry on in the game's options). From
-  0.4.0 it has buttons for the ship's controls that change with what you are doing, and from 0.3.0 switches
-  for the ship's settings. They need Game Telemetry Actions on as well: each press sends the game that one
-  action, and nothing else in it acts in the game. From 0.5.0 its on-foot page also reads your gear and
-  injuries from the game's log (`Game.log`). It keeps no data. It is built on CIG's Star Citizen SDK, which
+  for a second screen or a touchscreen, from the game's own telemetry (Game Telemetry on in the game's
+  options): your ship with buttons for its controls, navigation, your character, mining, blueprints and where
+  things are sold. The buttons need Game Telemetry Actions on as well: each press sends the game that one
+  action, and nothing else in it acts in the game. It reads your gear, injuries and blueprints from the
+  game's log (`Game.log`). Only its SHOPS page goes online, to look things up on
+  [finder.cstone.space](https://finder.cstone.space). It is built on CIG's Star Citizen SDK, which
   has its own licence, so it is a program of its own and comes with that licence. An early prototype.
 
 Turn one on under **Settings → Modules** and it gets its own page in the sidebar. There you install it from
 its own GitHub releases (each download is checked against GitHub's sha256 of it), update it, start and stop
 it, and read what it prints. Each module lives in its own folder next to the program, `modules/sc-watch`,
-`modules/mining-overlay` or `modules/mfd`, with its own `data` folder if it keeps data, so the whole tool
-stays one folder. Updating or removing a module never touches its data. Used SC Watch on its own before?
-**Copy in from another copy…** on its page brings that copy's data over.
+`modules/mining-overlay` or `modules/mfd`, with its own `data` folder, so the whole tool stays one folder.
+Only the MFD keeps its data (your lasers, targets, hold, refinery jobs and hunts) in your user profile, in
+`~/.local/share/sc-watch-mfd` (Windows: `%APPDATA%\sc-watch-mfd`), where every copy of it finds them.
+Updating or removing a module never touches its data, or ship models you put in the MFD's folder. Used SC Watch
+on its own before? **Copy in from another copy…** on its page brings that copy's data over.
 
 Started from here, a module runs without a window of its own and stops when SC All-In-One closes (SC Watch
 finishes its session first, as on Ctrl+C; on Windows that needs SC Watch 0.4.1 or newer). Tick
-**Start it when SC All-In-One opens** to have it running whenever the app is. An update stops a running
+**Start it when SC All-In-One opens** to have it running whenever the app is, or turn on its switch on the
+**Launch with** page to have **Launch all** start it along with your programs. An update stops a running
 module, swaps its files and starts it again. The MFD is told which Star Citizen folders this app knows, so it
 finds its passphrase wherever the game is installed.
 
@@ -130,7 +138,7 @@ never opens the game's process.
 
 SC Watch has the same mining overlay built in (turn on **Mining overlay** in SC Watch's own settings), so
 while SC Watch runs, started from here or anywhere else, the Mining overlay module is closed and cannot be
-started.
+started. For the same reason only one of the two is in **Launch all**: turning one on turns the other off.
 
 ## StarStrings
 
@@ -162,6 +170,20 @@ once the game is not running. An update replaces only the text; it leaves `user.
 says when the text has gone from the game's folder, has been replaced by another pack, or when `user.cfg`
 chooses another language again.
 
+## App menu and desktop icon (Linux)
+
+Nothing is installed, so at first there is no entry in the app menu, and the taskbar shows a stand-in logo:
+on Wayland a program cannot bring its own icon, the desktop takes it from the app menu's entry. Two switches
+under **Settings → App menu and desktop icon** change that:
+
+- **Show in the app menu** adds SC All-In-One under *Games*.
+- **Icon on the desktop** puts an icon there to start it.
+
+With either one on, SC All-In-One and the MFD have their own icons in the taskbar too, from the next time
+each opens. It writes a few small files to `~/.local/share/applications` and `~/.local/share/icons`,
+plus the one on your desktop, and turning both off removes them again. If you move the folder, open
+SC All-In-One from its new place once and they follow.
+
 ## Updates
 
 When the app starts it asks GitHub whether there is a newer release (switch this off under **Settings →
@@ -183,7 +205,7 @@ sc-aio-cli fix [--dry-run]               move bindings to the devices' current n
 sc-aio-cli profile list
 sc-aio-cli profile save "Gunfighters"
 sc-aio-cli profile restore "Gunfighters" --parts controls,graphics,display
-sc-aio-cli launch                        start every enabled "Launch with" program
+sc-aio-cli launch                        start every enabled "Launch with" program (not the modules)
 sc-aio-cli keys import Gunfighter.cfg    import a JoyToKey profile
 sc-aio-cli keys list
 sc-aio-cli keys watch                    show button and hat presses as the tool reads them
@@ -211,6 +233,9 @@ cargo build --release
 The programs are `target/release/sc-aio` (the app) and `target/release/sc-aio-cli`. On Linux no extra
 system packages are needed to build. `cargo test` runs the tests, which use real Star Citizen files from
 `crates/sc-core/tests/fixtures`.
+
+The icons are in `assets/icons`: the `.svg` files are the originals, the `.png` files the same at 256 pixels,
+and `sc-aio.ico` is for Windows.
 
 The code is in three parts: `sc-core` (everything the tool does, with no user interface), `sc-cli` and
 `sc-gui` (the app, built with [egui](https://github.com/emilk/egui)).

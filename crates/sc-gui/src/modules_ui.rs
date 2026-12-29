@@ -1,5 +1,6 @@
-//! The modules - SC Watch and the Mining overlay: their card in Settings,
-//! their own pages, and installing, updating, starting and stopping them.
+//! The modules - SC Watch, the Mining overlay and SC Watch MFD: their card in
+//! Settings, their part of "Launch with", their own pages, and installing,
+//! updating, starting and stopping them.
 //! Asking GitHub, downloading, installing and looking for running programs
 //! happen on background threads; the window only shows where they are.
 
@@ -8,7 +9,7 @@ use crate::picker::{Kind, Purpose};
 use crate::theme::*;
 use crate::{App, Page, Tone};
 use eframe::egui::{self, Align, Layout, RichText, Ui};
-use sc_core::modules::{self, Installed, ModuleId, Modules, Scan, State, Supervisor};
+use sc_core::modules::{self, Installed, Launched, ModuleId, Modules, Scan, State, Supervisor};
 use sc_core::update::{self, Release};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -165,6 +166,12 @@ impl ModulesState {
         get(&self.jobs[&id])
     }
 
+    /// Whether an install or update of it is under way: its files may be
+    /// changing.
+    fn busy(&self, id: ModuleId) -> bool {
+        !matches!(self.job(id), Job::Idle | Job::Failed { .. })
+    }
+
     /// Whether a newer release than the installed one is known.
     pub fn update_available(&self, id: ModuleId) -> Option<Release> {
         let installed = self.installed(id)?;
@@ -264,6 +271,7 @@ enum Do {
     Stop,
     Open(String),
     Autostart(bool),
+    WithLaunchAll(bool),
     ImportData,
     Remove,
     Retry(Release),
@@ -363,6 +371,8 @@ impl App {
             match result {
                 Ok(installed) => {
                     self.say(format!("{id} {} is installed.", installed.label()), Tone::Good);
+                    #[cfg(target_os = "linux")]
+                    self.refresh_desktop();
                     if self.mods.restart_after.remove(&id)
                         && let Err(e) = self.mods.sup.start(id, &[])
                     {
@@ -403,6 +413,119 @@ impl App {
         self.mods.sup.stop_all_here(Duration::from_secs(3));
     }
 
+    /// The modules "Launch all" starts: those put in it and installed.
+    pub fn modules_to_launch(&self) -> Vec<ModuleId> {
+        let mut ids = self.config.modules_to_launch();
+        ids.retain(|id| self.mods.installed(*id).is_some());
+        ids
+    }
+
+    /// Start a module as part of "Launch all".
+    pub fn launch_module(&mut self, id: ModuleId) -> Launched {
+        if self.mods.busy(id) && !self.mods.sup.running(id) {
+            return Launched::Failed("it is being updated; try again in a moment".to_string());
+        }
+        self.mods.output.remove(&id);
+        self.mods.sup.launch(id)
+    }
+
+    /// Put a module in "Launch all" or take it out, and say so when that
+    /// takes another one out.
+    fn set_module_launch(&mut self, id: ModuleId, on: bool) {
+        if let Some(other) = self.config.set_module_launch(id, on) {
+            self.say(
+                format!(
+                    "Launch all: {id} on, {other} off. SC Watch has the same overlay, so only one of the two runs at a time."
+                ),
+                Tone::Info,
+            );
+        }
+        self.save_config();
+    }
+
+    /// The modules on the "Launch with" page, each with a switch for
+    /// "Launch all".
+    pub fn launch_modules_card(&mut self, ui: &mut Ui) {
+        let ids: Vec<ModuleId> = ModuleId::ALL.into_iter().filter(|id| self.module_enabled(*id)).collect();
+        if ids.is_empty() {
+            ui.label(
+                weak("SC Watch, the Mining overlay and the MFD can start with Launch all too: turn them on under Settings, Modules.")
+                    .small(),
+            );
+            ui.add_space(12.0);
+            return;
+        }
+        let launched = self.modules_to_launch();
+        let mut set = None;
+        let mut start = None;
+        let mut open = None;
+        card(ui, |ui| {
+            section_title(ui, "Modules");
+            ui.label(weak("Switched on, a module starts with Launch all.").small());
+            for id in &ids {
+                let id = *id;
+                let installed = self.mods.installed(id).is_some();
+                let state = self.mods.sup.state(id);
+                ui.horizontal(|ui| {
+                    let mut on = launched.contains(&id);
+                    ui.add_enabled_ui(installed, |ui| {
+                        toggle(ui, &mut on, &format!("Start {id} with Launch all"))
+                            .on_hover_text("Start it with Launch all")
+                            .on_disabled_hover_text("Install it first")
+                            .clicked()
+                            .then(|| set = Some((id, on)));
+                    });
+                    icon_image(ui, self.icons.module(id), 28.0);
+                    ui.label(RichText::new(id.name()).family(bold()).size(15.0));
+                    match state {
+                        State::Running { .. } => pill(ui, "●  Running", GREEN),
+                        State::Stopping => pill(ui, "●  Stopping…", AMBER),
+                        State::Stopped if !installed => {
+                            ui.label(weak("not installed"));
+                        }
+                        State::Stopped => {}
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Open").on_hover_text("Go to its page").clicked() {
+                            open = Some(id);
+                        }
+                        if installed && state == State::Stopped {
+                            let can = self.mods.sup.can_start(id);
+                            let ready = can.is_ok() && !self.mods.busy(id);
+                            let button = ui.add_enabled(ready, egui::Button::new("▶ Start"));
+                            let button = match &can {
+                                Err(e) => button.on_disabled_hover_text(format!("{e:#}")),
+                                Ok(()) => button,
+                            };
+                            if button.clicked() {
+                                start = Some(id);
+                            }
+                        }
+                    });
+                });
+            }
+            if ids.contains(&ModuleId::ScWatch) && ids.contains(&ModuleId::MiningOverlay) {
+                ui.label(
+                    weak("SC Watch has the Mining overlay built in, so only one of the two can be in Launch all: turning one on turns the other off.")
+                        .small(),
+                );
+            }
+        });
+        ui.add_space(10.0);
+        if let Some((id, on)) = set {
+            self.set_module_launch(id, on);
+        }
+        if let Some(id) = start {
+            match self.launch_module(id) {
+                Launched::Failed(e) => self.say(format!("{id} was not started: {e}"), Tone::Bad),
+                _ => self.say(format!("Started {id}."), Tone::Good),
+            }
+        }
+        if let Some(id) = open {
+            self.page = Page::Module(id);
+        }
+    }
+
     pub fn import_module_data(&mut self, id: ModuleId, from: &std::path::Path) {
         match self.mods.sup.modules.import_data(id, from) {
             Ok(aside) => {
@@ -421,14 +544,21 @@ impl App {
         card(ui, |ui| {
             section_title(ui, "Modules");
             ui.label(weak(
-                "Your other SC-Watch tools, run from here. Each one turned on gets its own page in the sidebar, where it is installed, updated, started and stopped. Each lives in its own folder under modules beside this program, with any data it keeps.",
+                "Your other SC-Watch tools, run from here. Each one turned on gets its own page in the sidebar, where it is installed, updated, started and stopped. Each lives in its own folder under modules beside this program.",
             ));
             ui.add_space(6.0);
             for id in ModuleId::ALL {
                 let mut on = self.module_enabled(id);
                 ui.horizontal(|ui| {
-                    if ui.checkbox(&mut on, RichText::new(id.name()).family(bold())).changed() {
+                    // No wider than its box, in line with the one below.
+                    ui.spacing_mut().interact_size.x = 0.0;
+                    if ui.checkbox(&mut on, "").changed() {
                         toggle = Some((id, on));
+                    }
+                    icon_image(ui, self.icons.module(id), 28.0);
+                    let name = egui::Label::new(RichText::new(id.name()).family(bold()));
+                    if ui.add(name.sense(egui::Sense::click())).clicked() {
+                        toggle = Some((id, !on));
                     }
                     let installed = self.mods.installed(id);
                     let status = match (&installed, self.mods.sup.state(id)) {
@@ -479,7 +609,11 @@ impl App {
     /// A module's own page.
     pub fn module_page(&mut self, ui: &mut Ui, id: ModuleId) {
         let spec = id.spec();
-        page_header(ui, spec.name, spec.summary);
+        ui.horizontal_top(|ui| {
+            icon_image(ui, self.icons.module(id), 48.0);
+            ui.add_space(4.0);
+            ui.vertical(|ui| page_header(ui, spec.name, spec.summary));
+        });
         let installed = self.mods.installed(id);
         let latest = self.mods.latest(id);
         let job = self.mods.job(id);
@@ -490,7 +624,7 @@ impl App {
         }
         let (watch_page, watch_overlay_on) = self.mods.watch_info();
         let mut todo: Option<Do> = None;
-        let busy = !matches!(job, Job::Idle | Job::Failed { .. });
+        let busy = self.mods.busy(id);
 
         card(ui, |ui| {
             match &job {
@@ -555,10 +689,11 @@ impl App {
                     Latest::Known(Some(r)) => {
                         let size = r.package_size.map(|s| format!(" ({})", megabytes(s))).unwrap_or_default();
                         let dir = self.mods.sup.modules.dir(id);
-                        ui.label(if spec.keeps_data {
-                            format!("It goes in {}, with its own data folder.", dir.display())
+                        ui.label(if spec.shares_data() {
+                            let data = self.mods.sup.modules.data_dir(id);
+                            format!("It goes in {}, and keeps its data in {}.", dir.display(), data.display())
                         } else {
-                            format!("It goes in {}.", dir.display())
+                            format!("It goes in {}, with its own data folder.", dir.display())
                         });
                         ui.horizontal(|ui| {
                             let install = ui.add_enabled(
@@ -680,6 +815,10 @@ impl App {
             if ui.checkbox(&mut autostart, "Start it when SC All-In-One opens").changed() {
                 todo = Some(Do::Autostart(autostart));
             }
+            let mut with_all = self.config.modules_to_launch().contains(&id);
+            if ui.checkbox(&mut with_all, "Start it with Launch all (on the Launch with page)").changed() {
+                todo = Some(Do::WithLaunchAll(with_all));
+            }
 
             ui.add_space(4.0);
             ui.separator();
@@ -735,11 +874,7 @@ impl App {
                     });
                 }
             });
-            ui.label(weak(if spec.keeps_data {
-                "Updates come from its own releases on GitHub. They replace its programs only: its data folder is kept."
-            } else {
-                "Updates come from its own releases on GitHub."
-            }).small());
+            ui.label(weak("Updates come from its own releases on GitHub. They replace its programs only: its data folder is kept.").small());
         });
 
         if installed.is_some() {
@@ -771,22 +906,6 @@ impl App {
             ui.add_space(16.0);
             card(ui, |ui| {
                 section_title(ui, "Its data");
-                if !spec.keeps_data {
-                    ui.label(weak("It keeps none: no settings, history or files of its own. What it needs, it reads each time it starts.").small());
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let stopped = state == State::Stopped && !busy;
-                            let remove = ui.add_enabled(
-                                stopped && !self.mods.sup.running_from_folder(id),
-                                egui::Button::new("Remove…"),
-                            );
-                            if remove.on_disabled_hover_text("Stop it first").clicked() {
-                                todo = Some(Do::Remove);
-                            }
-                        });
-                    });
-                    return;
-                }
                 let data = self.mods.sup.modules.data_dir(id);
                 path_label(ui, &data);
                 ui.label(weak("Its settings and everything it keeps. Updating or removing it leaves this folder alone.").small());
@@ -796,13 +915,15 @@ impl App {
                         todo = Some(Do::Open(data.to_string_lossy().into_owned()));
                     }
                     let stopped = state == State::Stopped && !busy;
-                    let import = ui.add_enabled(stopped, egui::Button::new("Copy in from another copy…"));
-                    if import
-                        .on_hover_text(format!("Already used {} on its own? Pick its folder to bring its data here. What is here now is kept aside.", spec.name))
-                        .on_disabled_hover_text("Stop it first")
-                        .clicked()
-                    {
-                        todo = Some(Do::ImportData);
+                    if !spec.shares_data() {
+                        let import = ui.add_enabled(stopped, egui::Button::new("Copy in from another copy…"));
+                        if import
+                            .on_hover_text(format!("Already used {} on its own? Pick its folder to bring its data here. What is here now is kept aside.", spec.name))
+                            .on_disabled_hover_text("Stop it first")
+                            .clicked()
+                        {
+                            todo = Some(Do::ImportData);
+                        }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let remove = ui.add_enabled(stopped && !self.mods.sup.running_from_folder(id), egui::Button::new("Remove…"));
@@ -842,6 +963,7 @@ impl App {
                 }
                 self.save_config();
             }
+            Some(Do::WithLaunchAll(on)) => self.set_module_launch(id, on),
             Some(Do::ImportData) => self.pick(
                 Purpose::ImportModuleData(id),
                 &format!("Choose the folder of the {} you used before", spec.name),
@@ -879,14 +1001,13 @@ impl App {
             ui.set_width(420.0);
             ui.heading(format!("Remove {id}?"));
             let dir = self.mods.sup.modules.dir(id);
-            ui.label(if id.spec().keeps_data {
-                format!(
-                    "Its programs are deleted from {}. Its data folder stays, so installing it again carries on where it was.",
-                    dir.display()
-                )
-            } else {
-                format!("Its folder, {}, is deleted. It keeps no data, so installing it again is all it takes to have it back.", dir.display())
-            });
+            ui.label(format!(
+                "Its programs are deleted from {}. Its data folder stays, so installing it again carries on where it was.",
+                dir.display()
+            ));
+            if id.spec().users_files_beside {
+                ui.label("Files you put in its folder yourself, such as ship models, stay too.");
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(RichText::new("Remove").color(egui::Color32::WHITE)).fill(RED)).clicked() {
@@ -905,6 +1026,8 @@ impl App {
             }
             self.mods.refresh_installed(id);
             self.mods.output.remove(&id);
+            #[cfg(target_os = "linux")]
+            self.refresh_desktop();
             close = true;
         }
         if close {

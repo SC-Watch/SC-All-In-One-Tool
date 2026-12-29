@@ -8,6 +8,7 @@
 //! `~/.local/share/sc-aio` on Linux).
 
 use crate::launch::LaunchItem;
+use crate::modules::ModuleId;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -90,6 +91,10 @@ pub struct Config {
     pub modules: Vec<String>,
     /// Modules started when the app opens, by key.
     pub modules_autostart: Vec<String>,
+    /// Modules started with "Launch all", by key. Set it with
+    /// [`Config::set_module_launch`], which keeps SC Watch and the Mining
+    /// overlay from both being in it.
+    pub modules_launch: Vec<String>,
     /// StarStrings is turned on in Settings: it has its own page.
     pub starstrings: bool,
     /// Do not update StarStrings when the app opens.
@@ -110,5 +115,85 @@ impl Config {
     pub fn save(&self, data: &DataDir) -> Result<()> {
         let text = toml::to_string_pretty(self)?;
         crate::fsutil::write_atomic(&data.config_file(), text.as_bytes())
+    }
+
+    /// The modules "Launch all" starts: of those turned on, the ones put in
+    /// it, and never both SC Watch and the Mining overlay.
+    pub fn modules_to_launch(&self) -> Vec<ModuleId> {
+        let has = |list: &[String], id: ModuleId| list.iter().any(|k| k == id.key());
+        let mut ids: Vec<ModuleId> = ModuleId::ALL
+            .into_iter()
+            .filter(|id| has(&self.modules, *id) && has(&self.modules_launch, *id))
+            .collect();
+        // Only a settings file changed by hand says both.
+        if ids.contains(&ModuleId::ScWatch) {
+            ids.retain(|id| *id != ModuleId::MiningOverlay);
+        }
+        ids
+    }
+
+    /// Put a module in "Launch all" or take it out. SC Watch has the Mining
+    /// overlay's work built in and the two never run together, so putting in
+    /// one takes out the other, which is returned.
+    pub fn set_module_launch(&mut self, id: ModuleId, on: bool) -> Option<ModuleId> {
+        let before = self.modules_to_launch();
+        self.modules_launch.retain(|k| k != id.key());
+        if !on {
+            return None;
+        }
+        self.modules_launch.push(id.key().to_string());
+        let other = match id {
+            ModuleId::ScWatch => ModuleId::MiningOverlay,
+            ModuleId::MiningOverlay => ModuleId::ScWatch,
+            ModuleId::Mfd => return None,
+        };
+        self.modules_launch.retain(|k| k != other.key());
+        before.contains(&other).then_some(other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ModuleId::*;
+
+    fn all_on() -> Config {
+        Config { modules: ModuleId::ALL.map(|id| id.key().to_string()).to_vec(), ..Default::default() }
+    }
+
+    #[test]
+    fn launch_all_never_has_both_sc_watch_and_the_overlay() {
+        let mut c = all_on();
+        assert!(c.modules_to_launch().is_empty(), "off until turned on");
+        assert_eq!(c.set_module_launch(Mfd, true), None);
+        assert_eq!(c.set_module_launch(MiningOverlay, true), None);
+        assert_eq!(c.modules_to_launch(), [MiningOverlay, Mfd]);
+        assert_eq!(c.set_module_launch(ScWatch, true), Some(MiningOverlay));
+        assert_eq!(c.modules_to_launch(), [ScWatch, Mfd]);
+        assert_eq!(c.set_module_launch(MiningOverlay, true), Some(ScWatch));
+        assert_eq!(c.modules_to_launch(), [MiningOverlay, Mfd]);
+        assert_eq!(c.set_module_launch(MiningOverlay, false), None);
+        assert_eq!(c.set_module_launch(Mfd, false), None);
+        assert!(c.modules_launch.is_empty());
+        // Both, written into the file by hand.
+        c.modules_launch = vec!["mining-overlay".into(), "sc-watch".into()];
+        assert_eq!(c.modules_to_launch(), [ScWatch]);
+    }
+
+    #[test]
+    fn launch_all_leaves_out_modules_turned_off() {
+        let mut c = all_on();
+        c.set_module_launch(ScWatch, true);
+        c.modules.retain(|k| k != "sc-watch");
+        assert!(c.modules_to_launch().is_empty());
+        // Nothing the user saw in it was taken out.
+        assert_eq!(c.set_module_launch(MiningOverlay, true), None);
+        assert_eq!(c.modules_to_launch(), [MiningOverlay]);
+    }
+
+    #[test]
+    fn settings_of_an_older_version_are_read() {
+        let c: Config = toml::from_str("modules = [\"mfd\"]\n").unwrap();
+        assert!(c.modules_launch.is_empty());
     }
 }

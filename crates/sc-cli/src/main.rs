@@ -49,7 +49,8 @@ enum Command {
     /// Saved profiles of your settings.
     #[command(subcommand)]
     Profile(ProfileCommand),
-    /// Start every enabled "Launch with" program.
+    /// Start every enabled "Launch with" program. The modules in "Launch
+    /// all" are left to the app, which looks after them while they run.
     Launch,
     /// Key mapping: stick buttons that hold keys or move the mouse.
     #[command(subcommand)]
@@ -60,8 +61,8 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
-    /// Modules: SC Watch and the Mining overlay, each in its own folder under
-    /// `modules` beside this program.
+    /// Modules: SC Watch, the Mining overlay and SC Watch MFD, each in its own
+    /// folder under `modules` beside this program.
     #[command(subcommand)]
     Module(ModuleCommand),
     /// StarStrings: MrKraken's community text for the game, put into the
@@ -94,12 +95,12 @@ enum ModuleCommand {
     /// Install a module, or update it to its newest release. Its data is
     /// kept. It must not be running.
     Install {
-        /// sc-watch or mining-overlay.
+        /// sc-watch, mining-overlay or mfd.
         name: String,
     },
     /// Remove a module's programs. Its data folder is kept.
     Remove {
-        /// sc-watch or mining-overlay.
+        /// sc-watch, mining-overlay or mfd.
         name: String,
     },
 }
@@ -208,6 +209,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Strings(cmd) => strings(&data, cmd, channel),
         Command::Launch => {
             let enabled = config.launch.iter().filter(|i| i.enabled).count();
+            let modules: Vec<&str> = config.modules_to_launch().iter().map(|id| id.name()).collect();
+            if !modules.is_empty() {
+                println!("Not started, as only the app runs modules: {}.", modules.join(", "));
+            }
             if enabled == 0 {
                 println!("No programs to launch. Add some on the app's \"Launch with\" page.");
                 return Ok(());
@@ -278,15 +283,11 @@ fn module(cmd: ModuleCommand) -> Result<()> {
                 }
             })?;
             eprintln!();
-            if id.spec().keeps_data {
-                println!(
-                    "{id} {} is installed. Its data is in {}",
-                    installed.label(),
-                    mods.data_dir(id).display()
-                );
-            } else {
-                println!("{id} {} is installed in {}", installed.label(), mods.dir(id).display());
-            }
+            println!(
+                "{id} {} is installed. Its data is in {}",
+                installed.label(),
+                mods.data_dir(id).display()
+            );
             Ok(())
         }
         ModuleCommand::Remove { name } => {
@@ -296,7 +297,7 @@ fn module(cmd: ModuleCommand) -> Result<()> {
                 return Ok(());
             }
             let kept = mods.remove(id)?;
-            println!("{id} was removed.{}", if kept { " Its data folder is kept." } else { "" });
+            println!("{id} was removed.{}", if kept { " Its data is kept." } else { "" });
             Ok(())
         }
     }
