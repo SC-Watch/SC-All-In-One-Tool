@@ -5,7 +5,7 @@ use crate::theme::*;
 use crate::{App, Page, RowExt, Tone};
 use eframe::egui::{self, Align, Id, Layout, RichText, TextEdit, Ui, Vec2};
 use sc_core::attributes::Group;
-use sc_core::joysticks::{FixPlan, Status};
+use sc_core::joysticks::{self, FixPlan, Status};
 use sc_core::launch::{self, LaunchItem};
 use sc_core::modules::Launched;
 use sc_core::{install, ops, profiles};
@@ -134,6 +134,39 @@ impl App {
         }
         let Some(live) = self.joy.live.clone() else { return };
 
+        let repeated = !self.joy.repeats.is_empty();
+        if repeated {
+            let mut sub = format!(
+                "The game listed {}: it saw the same device more than once, so its numbers don't say where your devices are.",
+                joysticks::describe_repeats(&self.joy.repeats)
+            );
+            let missing: Vec<&str> = self
+                .joy
+                .rows
+                .iter()
+                .filter(|r| r.remembered.is_some() && r.now.is_none())
+                .map(|r| r.device.name.as_str())
+                .collect();
+            if !missing.is_empty() {
+                sub += &format!(" {} got no number.", missing.join(", "));
+            }
+            sub += " Nothing will be moved. Start the game with your devices plugged in, then close it. If it stays like this, restore a profile: it keeps the profile's own numbers.";
+            let remembered = self.joy.set.is_some();
+            banner(ui, "⚠", RED, "The game listed devices more than once", &sub, |ui| {
+                if button(ui, "Refresh").clicked() {
+                    self.reload_joysticks();
+                }
+                if remembered
+                    && button(ui, "Remember current setup")
+                        .on_hover_text("Only if you really have that many identical devices plugged in.")
+                        .clicked()
+                {
+                    self.remember(&ch);
+                }
+            });
+            ui.add_space(16.0);
+        }
+
         let Some(set) = self.joy.set.clone() else {
             banner(
                 ui,
@@ -172,7 +205,9 @@ impl App {
             |s: Status| self.joy.rows.iter().filter(|r| r.effective_status(&self.overrides) == s).count();
         let (not_connected, unclear) = (count(Status::NotConnected), count(Status::Unclear));
 
-        if moved > 0 {
+        if repeated {
+            // The banner above says what is wrong; nothing here can be fixed.
+        } else if moved > 0 {
             let title = if moved == 1 {
                 "1 device has a new number".to_string()
             } else {
@@ -212,7 +247,7 @@ impl App {
                 },
             );
         }
-        if not_connected > 0 || unclear > 0 {
+        if !repeated && (not_connected > 0 || unclear > 0) {
             ui.add_space(6.0);
             if not_connected > 0 {
                 ui.label(weak(format!(
@@ -844,6 +879,10 @@ impl App {
                 let mut parts = Vec::new();
                 if let Some(plan) = &out.controls {
                     parts.push(match plan.moves.len() {
+                        _ if !out.ignored_repeats.is_empty() => format!(
+                            "controls (on the profile's own numbers: the game's file listed {})",
+                            joysticks::describe_repeats(&out.ignored_repeats)
+                        ),
                         0 => "controls".to_string(),
                         n => format!("controls ({n} device(s) moved to today's numbers)"),
                     });

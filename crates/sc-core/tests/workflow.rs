@@ -177,3 +177,89 @@ fn save_and_restore_a_profile() {
     profiles::delete(&data, "September").unwrap();
     assert!(profiles::list(&data).unwrap().is_empty());
 }
+
+/// The live fixture as the game wrote it when Wine showed it every device
+/// three times: the copies, sorted by product ID, fill all eight numbers
+/// and the Gladiator gets none. The bindings stay where they were.
+fn with_repeated_devices(text: &str) -> String {
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let start = text.find(r#"  <options type="joystick" instance="1""#).unwrap();
+    let end = text.find("  <modifiers />").unwrap();
+    let product = |name: &str| match name {
+        "rudder" => " VKBSim T-Rudder   {011F231D-0000-0000-0000-504944564944}",
+        "right" => " VKBSim Space Gunfighter   {0126231D-0000-0000-0000-504944564944}",
+        _ => " VKBSim Space Gunfighter  L   {0127231D-0000-0000-0000-504944564944}",
+    };
+    let list = ["rudder", "rudder", "rudder", "right", "right", "right", "left", "left"];
+    let block: String = list
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            format!(r#"  <options type="joystick" instance="{}" Product="{}"/>{nl}"#, i + 1, product(d))
+        })
+        .collect();
+    format!("{}{block}{}", &text[..start], &text[end..])
+}
+
+#[test]
+fn a_game_that_lists_devices_repeatedly_is_not_trusted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = DataDir::at(tmp.path().join("data"));
+    let ch = fake_install(tmp.path());
+    ops::remember(&data, &ch).unwrap();
+    let good = std::fs::read(ch.actionmaps()).unwrap();
+    profiles::save(&data, "Good", &ch, false).unwrap();
+
+    let file = TextFile::read(&ch.actionmaps()).unwrap();
+    let broken = file.with_text(with_repeated_devices(&file.text)).as_bytes().to_vec();
+    std::fs::write(ch.actionmaps(), &broken).unwrap();
+
+    let state = ops::joystick_state(&data, &ch);
+    let described = sc_core::joysticks::describe_repeats(&state.repeats);
+    assert_eq!(
+        described,
+        "VKBSim T-Rudder 3 times (js1, js2, js3), VKBSim Space Gunfighter 3 times (js4, js5, js6) \
+         and VKBSim Space Gunfighter L 2 times (js7, js8)"
+    );
+    let gladiator = state.rows.iter().find(|r| r.device.name == "VKBsim Gladiator EVO OT L").unwrap();
+    assert_eq!(gladiator.now, None, "no number was left for it");
+
+    // Fixing would move bindings onto copies: refused, even as a preview.
+    for dry_run in [true, false] {
+        let err = ops::fix_joysticks(&data, &ch, &BTreeMap::new(), dry_run).unwrap_err();
+        assert!(format!("{err:#}").contains("listed VKBSim T-Rudder 3 times"), "{err:#}");
+    }
+    assert_eq!(std::fs::read(ch.actionmaps()).unwrap(), broken, "nothing was written");
+
+    // Restoring keeps the profile's own numbers instead of the copies'.
+    let profile = profiles::find(&data, "Good").unwrap();
+    let opts = ops::RestoreOptions { controls: true, user_cfg: false, groups: BTreeSet::new() };
+    let out = ops::restore_profile(&data, &profile, &ch, &opts).unwrap();
+    assert_eq!(out.ignored_repeats.len(), 3);
+    assert!(out.controls.unwrap().moves.is_empty());
+    assert_eq!(std::fs::read(ch.actionmaps()).unwrap(), good, "the profile went back as it was saved");
+    let state = ops::joystick_state(&data, &ch);
+    assert!(state.repeats.is_empty());
+    assert!(state.rows.iter().all(|r| r.status() == Status::Ok));
+}
+
+#[test]
+fn two_identical_sticks_are_not_repeats() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = DataDir::at(tmp.path().join("data"));
+    let ch = fake_install(tmp.path());
+    // A second right-hand Gunfighter, identical to the first, in place of the
+    // Gladiator.
+    let file = TextFile::read(&ch.actionmaps()).unwrap();
+    let twins = file.text.replace(
+        "VKBsim Gladiator EVO OT L    {3201231D-0000-0000-0000-504944564944}",
+        "VKBSim Space Gunfighter   {0126231D-0000-0000-0000-504944564944}",
+    );
+    std::fs::write(ch.actionmaps(), file.with_text(twins).as_bytes()).unwrap();
+
+    assert_eq!(ops::joystick_state(&data, &ch).repeats.len(), 1, "nothing remembered: listed twice is noted");
+    ops::remember(&data, &ch).unwrap();
+    let state = ops::joystick_state(&data, &ch);
+    assert!(state.repeats.is_empty(), "remembered as two, listed as two");
+    assert!(ops::fix_joysticks(&data, &ch, &BTreeMap::new(), true).is_ok());
+}
